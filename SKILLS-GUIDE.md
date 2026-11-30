@@ -1,6 +1,6 @@
 # Skills 使用指南
 
-本仓库当前包含 **15 个投研业务 Skill、1 个编排 Skill 和 1 个行业路由参考**（共 17 个 canonical 源文件）。`industry-routing` 是行业附录路由矩阵（选行业附录 / 必备 KPI / berkshire A股数据命令），目前被 `earnings-review`、`investment-research` 显式引用加载；真正被 ~10 个 skill 广泛引用的规范层是 `financial-data`（数据源优先级与双源交叉验证）。`skills/*.md` 是 workflow 权威源；`codex-skills/*/SKILL.md` 与 WorkBuddy 全量分析适配器由 `python3 scripts/sync-codex-skills.py` 生成并通过 `--check` 校验。
+本仓库当前包含 **16 个投研业务 Skill、1 个编排 Skill 和 1 个行业路由参考**（共 18 个 canonical 源文件）。`industry-routing` 是行业附录路由矩阵（选行业附录 / 必备 KPI / berkshire A股数据命令），目前被 `earnings-review`、`investment-research` 显式引用加载；真正被 ~10 个 skill 广泛引用的规范层是 `financial-data`（数据源优先级与双源交叉验证）。`skills/*.md` 是 workflow 权威源；`codex-skills/*/SKILL.md` 与 WorkBuddy 全量分析适配器由 `python3 scripts/sync-codex-skills.py` 生成并通过 `--check` 校验。
 
 其中 **13 个业务 Skill 组成单公司全量分析契约**（`tools/full_analysis_contract.json`，schema `full-analysis-contract/lean-v1`），另有 **3 个市场级 / IPO 独立 Skill**（`a-share-market-sentiment`、`macro-liquidity`、`a-share-prospectus-analysis`）不参与契约、独立运行。
 
@@ -52,6 +52,7 @@
 | /investment-checklist | `{公司名}-checklist-{YYYYMMDD}.md` | 公司文件夹 |
 | /earnings-review | `{公司名}-earnings-{期间}.md`（如 `腾讯-earnings-2025Q4.md`） | 公司文件夹 |
 | /management-deep-dive | `{公司名}-management-{YYYYMMDD}.md` | 公司文件夹 |
+| /serenity-perspective | `{公司名}-serenity-{YYYYMMDD}.md`（环节/机构行为主题用 `{主题}-serenity-{YYYYMMDD}.md`） | 公司文件夹（主题级放根目录） |
 | /thesis-tracker | `{公司名}-thesis.md`（长期维护） | 公司文件夹 |
 | /news-pulse | `{公司名}-news-{YYYYMMDD}.md` | 公司文件夹 |
 | /industry-analysis | `{行业名}-industry-analysis-{YYYYMMDD}.md`（全景模式 A / 精选模式 B） | 根目录 |
@@ -80,6 +81,7 @@
 | 公司 | `investment-research` | 单公司系统研究 | 四大师综合框架、反证与情景估值 |
 | 公司 | `investment-team` | 高重要性公司的多视角研究 | 四个独立角色先研究，再由整合角色仲裁分歧 |
 | 公司 | `management-deep-dive` | 管理层是核心变量时 | 诚信、执行、资本配置和治理纵深分析 |
+| 公司 | `serenity-perspective` | 产业链卡脖子 × 机构行为视角复核 | 四心智模型（卡脖子/机构资金/长线趋势/估值重置）+ 12 启发式 + A股/港股/美股机构数据落地映射（独立视角放大镜，不替代全维度研究） |
 | 财报 | `earnings-review` | 最新财报或指定期间精读 | 四大师独立解读后整合，优先使用一手披露 |
 | 行业 | `industry-analysis` | 行业全景 + 精选一体 | 逻辑链验证 → 产业链全景（模式 A）→ 硬指标去劣 → 终选 3 家 + 配置（模式 B） |
 | 行业 | `bottleneck-hunter` | 寻找产业链物理瓶颈 | 判断瓶颈是否真实、可持续和可投资 |
@@ -97,6 +99,7 @@
 - 单公司常规深研：用 `investment-research`；关键决策需要独立视角交锋时用 `investment-team`。
 - 财报发布后：用 `earnings-review`；管理层判断仍是主要分歧时补 `management-deep-dive`。
 - 从行业找公司：用 `industry-analysis`（模式 A 看结构 → 模式 B 收敛候选，一站式）；物理供给约束明显时补 `bottleneck-hunter`。
+- 已有候选要复核"是否真卡脖子 / 机构在不在背后"：用 `serenity-perspective` 做单标的视角判断，输出可作 `investment-research` 产业链章节的输入。
 - 股价突然异动：先 `news-pulse` 判断事件性质，再决定是否重跑公司研究或更新 `thesis-tracker`。
 - 判断"市场现在贪婪还是恐慌 / 是否过热"：用 `a-share-market-sentiment`；判断"全球或本土流动性水位"：用 `macro-liquidity`（两者互补：流动性回答"钱够不够"，情绪回答"人有多疯/多怕"）。
 - 打新 / IPO 研究：用 `a-share-prospectus-analysis`，基于一手招股书做独立判断。

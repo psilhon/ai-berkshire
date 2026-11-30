@@ -5,6 +5,22 @@
 
 ---
 
+## [v3.10.16] — 2026-11-30
+
+> **新增 skill：serenity-perspective（产业链卡脖子 × 机构行为视角）**。canonical skill 17→18，`check.sh` 退出码 **0**，registry `--verify` ✅。
+
+### ✨ 新增 (Added)
+
+- **`skills/serenity-perspective.md`（beta）**：外部源 `yijiashu/serenity-skill`（@stockgodserenity 推文蒸馏框架）经 berkshire 纪律改写。四心智模型（卡脖子定位 / 机构资金行为 / 长线趋势 / 估值重置）+ 12 条决策启发式 + **A股/港股/美股机构数据落地映射**（A股复用 `ashare-data` 现有命令 `north-hold` / `hsgt-top10` / `signals` / `holder-num` / `margin` / `cyq-chips`；含北向实时买卖额 2024-08 停披、13F 滞后 45 天、报告期口径对齐等时效陷阱）。与 `bottleneck-hunter`（扫描式选股）分工、定位为 `investment-research` 产业链章节的视角输入；不参与 13 单元契约。含 🔴 STOP 用户确认门（A 仅框架分析 / B 含估值结论 / C 含买卖倾向讨论三档，未经确认不得输出 B/C 档）与报告规范（`{公司名}-serenity-{YYYYMMDD}.md` → `local/reports/{公司名}/`）。
+- **`SKILLS-GUIDE.md` 对账**：canonical 计数 17→18；报告命名表、业务 Skill 表、选择建议各增一行。
+- **派生副本**：`codex-skills/serenity-perspective/` 与 `~/.workbuddy/skills/serenity-perspective/SKILL.md` 经两条同步链生成，`--check` 双向一致；SKILL-REGISTRY.md v19 登记（「投资研究」24→25）。
+
+### 🔧 变更 (Changed)
+
+- 无（纯新增，未触碰契约 `tools/full_analysis_contract.json` 与既有 skill）。
+
+---
+
 ## [v3.10.15] — 2026-09-04
 
 > **遗留四项清零**：候选① 全量迁移 + 候选⑨ 第二步 + _qq_code 严格化 + 收养 skill 归属落地。单测 **764 → 766**，`check.sh` 退出码 **0**。
