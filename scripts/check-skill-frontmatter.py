@@ -2,8 +2,8 @@
 """Validate governance frontmatter in skills/*.md (CI gate).
 
 Each canonical skill must declare a stable set of frontmatter fields so that
-the skill corpus is machine-readable and consistent across Claude Code and
-Codex. Run by `scripts/check.sh` after any change to `skills/`.
+the skill corpus is machine-readable and consistent across its only runtime
+target, WorkBuddy. Run by `scripts/check.sh` after any change to `skills/`.
 
 Required fields:
     name              kebab-case skill id (matches the filename)

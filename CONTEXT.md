@@ -5,7 +5,7 @@
 
 ## 领域概览
 
-本仓库是**同时兼容 Claude Code 与 Codex 的价值投资研究 Skill 合集**（AI Berkshire Codex）。
+本仓库是**运行在 WorkBuddy 上的价值投资研究 Skill 合集**（AI Berkshire）。WorkBuddy 是唯一支持的运行目标（ADR-0004）。
 核心是把巴菲特 / 芒格 / 段永平 / 李录的投研方法论，沉淀为可复用的研究 Skill 与金融严谨校验工具。
 
 ## 词汇表（glossary）
@@ -15,7 +15,7 @@
 | 价值投资研究 | 以企业内在价值为核心的投研工作流 | 项目定位 |
 | 四大师框架 | 巴菲特 / 芒格 / 段永平 / 李录 的分析视角合集 | `README.md` 项目概述 |
 | 全量公司分析（full-company-analysis-workbuddy） | 单一公司端到端投研编排 + 验收体系（WorkBuddy 编排器，lean 模式；含启动/收口两个用户确认门） | `tools/full_analysis_contract.json` |
-| 双系统 Skill 管线 | `skills/*.md` 为权威源，Codex 侧由脚本生成 | `AGENTS.md` / `SKILLS-GUIDE.md` |
+| 单一目标 Skill 管线 | `skills/*.md` 为权威源，仓库内只生成 WorkBuddy 生产适配器（逐字节镜像） | `docs/adr/0004-single-target-workbuddy-pipeline.md` |
 | 金融严谨（financial rigor） | Decimal 精确计算、多源交叉验证、报告审计 | `tools/financial_rigor.py` / `tools/report_audit.py` |
 | ADR | 架构决策记录，存于 `docs/adr/` | `docs/agents/domain.md` |
 
@@ -37,9 +37,8 @@
 ├── architecture-and-skills-guide.html ← 架构速览（根目录）
 ├── docs/adr/             ← 架构决策记录（见 README）
 ├── docs/agents/          ← Agent 相关文档（含 domain.md）
-├── skills/*.md           ← Claude Code slash command 权威源（18 个）
-├── codex-skills/*/       ← 生成的 Codex skill 包（19 个，含 1 个 Codex-only）
-├── workbuddy-skills/     ← WorkBuddy 全量分析适配器镜像（字节一致）
+├── skills/*.md           ← Skill 权威源（18 个：16 业务 + 1 编排 + 1 路由参考）
+├── workbuddy-skills/     ← WorkBuddy 生产适配器镜像（与权威源字节一致）
 ├── tools/*.py            ← 金融校验 / 数据工具 / 全量分析编排链
 ├── scripts/*.py          ← CLI 入口 / 同步 / 校验脚本
 ├── tests/                ← 单元测试（check.sh 统一入口）

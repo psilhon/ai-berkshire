@@ -1,46 +1,41 @@
-# AI Berkshire Codex Guide
+# AI Berkshire Agent Guide
 
 This repository contains investment research workflows, reports, and shared
-validation tools. Keep compatibility with both Claude Code and Codex users.
+validation tools. WorkBuddy is the only supported runtime (ADR-0004,
+`docs/adr/0004-single-target-workbuddy-pipeline.md`).
 
 ## Project Layout
 
-- `skills/*.md`: Claude Code slash-command source files.
-- `codex-skills/*/SKILL.md`: Codex skill packages. Most are generated from
-  `skills/*.md`; Codex-only hand-written packages are allowed when clearly
-  marked and no same-named `skills/*.md` source exists. This is the canonical
-  Codex target.
-- `tools/*.py`: shared financial validation and data tools used by both systems.
+- `skills/*.md`: canonical workflow source files (18: 16 business skills,
+  1 orchestration skill, 1 routing reference).
+- `workbuddy-skills/`: WorkBuddy production adapter. It is a byte-for-byte
+  copy of `skills/full-company-analysis-workbuddy.md`; never edit it by hand.
+- `tools/*.py`: shared financial validation and data tools.
 - `local/reports/`: research outputs. Do not rewrite unrelated reports while changing
   tooling or skills.
-- `scripts/sync-codex-skills.py`: regenerates Codex skills from `skills/*.md`.
-- `scripts/install-codex-skills.sh` / `scripts/install-codex-skills.bat`:
-  installs Codex skills locally.
-- `scripts/install-claude-commands.sh` / `scripts/install-claude-commands.bat`:
-  installs Claude Code commands locally.
+- `scripts/sync-workbuddy-skills.py`: regenerates the WorkBuddy adapter from
+  `skills/full-company-analysis-workbuddy.md`.
 - `docs/`: design notes and decision records.
   - `docs/adr/`: architecture decision records (read before re-proposing a refactor).
   - `docs/superpowers/`: **historical** SDD plans/specs from past pipeline runs
     (kept for traceability, not part of any current workflow).
 
-## Compatibility Rules
+## Source-of-truth Rules
 
 - Treat `skills/*.md` as the canonical workflow source.
-- After changing any file in `skills/`, run:
-  `python3 scripts/sync-codex-skills.py`
-- `codex-skills/*/SKILL.md` (generated from `skills/*.md`) is the canonical Codex
-  target. Do not manually edit generated `codex-skills/*/SKILL.md` unless also
-  updating the corresponding source in `skills/`.
-- For Codex-only hand-written packages under `codex-skills/`, keep them clearly
-  marked as Codex-only and do not create a same-named `skills/*.md` file unless
-  intentionally adopting the workflow for Claude Code too.
+- After changing `skills/full-company-analysis-workbuddy.md`, run:
+  `python3 scripts/sync-workbuddy-skills.py`
+- Do not manually edit `workbuddy-skills/.../SKILL.md`; change the source and
+  regenerate.
+- Changes to other `skills/*.md` need no in-repo regeneration. The user-level
+  WorkBuddy copies under `~/.workbuddy/skills/` are derived by the user-side
+  sync script outside this repository; rerun it after a skill change.
 - Tool paths in skill docs reference the documented checkout path
   `~/ai-berkshire/tools/...`. When your checkout lives elsewhere (e.g.
   `~/WorkSpace/stock/berkshire`), resolve tools against the actual
   repository root instead of the literal path.
-- This `AGENTS.md` governs Codex behavior; shared project conventions
-  (report naming, research quality, privacy boundaries) live in
-  `SKILLS-GUIDE.md`.
+- Shared project conventions (report naming, research quality, privacy
+  boundaries) live in `SKILLS-GUIDE.md`.
 
 ## Research Quality Rules
 
@@ -75,7 +70,5 @@ moved into tracked paths (already excluded via .gitignore):
 - Before finishing a skill/tool change, run the unified local check
   (unit tests + generated-artifact sync checks):
   `bash scripts/check.sh`
-- For compatibility changes, regenerate with:
-  `python3 scripts/sync-codex-skills.py`
-- To verify generated Codex artifacts are current without rewriting files, run:
-  `python3 scripts/sync-codex-skills.py --check`
+- To verify the generated WorkBuddy adapter is current without rewriting files, run:
+  `python3 scripts/sync-workbuddy-skills.py --check`

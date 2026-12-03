@@ -5,7 +5,33 @@
 
 ---
 
-## [v3.10.16] — 2026-11-30
+## [v3.11.0] — 2026-12-03
+
+> **Skill 管线收敛为单一目标（仅 WorkBuddy），移除 Codex 与 Claude Code 入口**。决策记录见 `docs/adr/0004-single-target-workbuddy-pipeline.md`。单测 **754**，`check.sh` 退出码 **0**。`skills/*.md` 权威源一字未改。
+
+### 🗑️ 移除 (Removed)
+
+- **`codex-skills/`（19 目录 / 20 文件）**：含无 `skills/*.md` 源的 Codex-only 手写包 `investment-memo-craft`。
+- **安装与部署脚本**：`scripts/install-codex-skills.{sh,bat}`、`scripts/install-claude-commands.{sh,bat}`、`scripts/deploy-user-skills.py`（只服务 `~/.codex/skills/`）。
+- **只为已退役入口服务的测试**：`tests/test_install_scripts.py`、`tests/test_deploy_user_skills.py`、`tests/test_sync_orphan_detection.py`。
+- `.gitignore` 的 `.codex/` 行。
+
+### 🔧 变更 (Changed)
+
+- **`scripts/sync-codex-skills.py` → `scripts/sync-workbuddy-skills.py`**：从 191 行的 Codex 生成器（frontmatter 改写 + adapter note 注入 + 孤儿清理）收敛为只做一件事——把 `skills/full-company-analysis-workbuddy.md` 逐字节复制到 `workbuddy-skills/full-company-analysis-workbuddy/SKILL.md`，`--check` 遇漂移 exit 1，源缺失 exit 2。仓库内生成物同步链从「18 Codex 包 + 1 适配器」降为「1 适配器」。
+- **新增 `tests/test_sync_workbuddy_skills.py`（9 例）**：真实仓库逐字节不变式、`--check` 红→生成→绿、源缺失 exit 2、未知参数拒绝，以及**单一目标不变式**——已删除入口不得出现在仓库路径或活跃文档（README / SKILLS-GUIDE / AGENTS / CONTEXT / CONTRIBUTING / check.sh）中，配负例证明谓词非空转。
+- **`scripts/check.sh`**：同步检查步骤改指向新脚本。
+- **文档定位改写为仅 WorkBuddy**：`AGENTS.md`（标题、目录说明、真源规则）、`README.md`（定位语、快速开始整节重写、使用示例补 `/serenity-perspective`）、`CONTEXT.md`（词汇表「双系统 Skill 管线」→「单一目标 Skill 管线」、文件结构）、`SKILLS-GUIDE.md`（同步说明与前提）、`CONTRIBUTING.md`（中英 4 处）、issue 模板客户端占位符。
+- **`scripts/check-skill-frontmatter.py` 与 `tools/` 三处 docstring**：去掉对特定客户端的指称（常量名 `CLAUDE_SKILLS` 保留——测试以属性名打桩）。
+- **`docs/adr/0004-single-target-workbuddy-pipeline.md`**：记录背景、决策与代价（与上游偏离扩大、`investment-memo-craft` 仓库内不再有源、仓库内无安装脚本为已知缺口）。
+- **`architecture-and-skills-guide.html`**：加历史快照提示，不回改正文。
+
+### ⚠️ 已知缺口
+
+- 仓库内**没有安装脚本**：用户级 WorkBuddy 副本由仓库外的 `~/.workbuddy/berkshire-skill-sync/sync.py` 派生。
+- `skills/investment-team.md` 仍有一处对 `.claude/settings.local.json` 的只读 grep 提示（WorkBuddy 下返回空、无害），未为它触发用户级副本同步。
+- 与上游 `xbtlin/ai-berkshire` 在 `codex-skills/` 与同步脚本路径上的合并冲突预期会增多，处理原则见 ADR-0004。
+
 
 > **新增 skill：serenity-perspective（产业链卡脖子 × 机构行为视角）**。canonical skill 17→18，`check.sh` 退出码 **0**，registry `--verify` ✅。
 

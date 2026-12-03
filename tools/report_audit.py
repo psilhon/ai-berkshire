@@ -14,7 +14,7 @@ Requires Python >= 3.7.
   Step 1 — 提取数据点，随机抽样15%：
     python3 tools/report_audit.py extract --report local/reports/xxx.md
 
-  Step 2 — Claude 对抽检清单中的每个数据点，从两个独立信源（macrotrends/
+  Step 2 — Agent 对抽检清单中的每个数据点，从两个独立信源（macrotrends/
             stockanalysis/aastocks/eastmoney）取数，填入 fetched_value 与
             fetched_value2（缺第二来源会降级为 INSUFFICIENT）
 
@@ -548,7 +548,7 @@ def main():
   Step 1 — 提取数据点并随机抽样 15%，输出抽检清单：
     python3 tools/report_audit.py extract --report local/reports/腾讯/腾讯-research-20260408.md
 
-  Step 2 — Claude 对清单中每个数据点，从可靠信源取数，
+  Step 2 — Agent 对清单中每个数据点，从可靠信源取数，
             填入 fetched_value / fetched_source / fetched_value2 / fetched_source2
 
   Step 3 — 输入核验结果，输出三态判决（准出/证据不足/打回，退出码 0/2/1）：

@@ -6,9 +6,9 @@
 >
 > 用 AI 重新定义投资研究的深度与效率。
 
-**AI Berkshire** 是一套同时兼容 Claude Code 与 Codex 的投资研究 Skill 合集，将巴菲特、芒格、段永平、李录四位价值投资大师的方法论系统化、结构化，通过 AI Agent 实现专业级投资研究。
+**AI Berkshire** 是一套运行在 WorkBuddy 上的投资研究 Skill 合集，将巴菲特、芒格、段永平、李录四位价值投资大师的方法论系统化、结构化，通过 AI Agent 实现专业级投资研究。
 
-一个人 + Claude Code / Codex = 一个投研团队。
+一个人 + WorkBuddy = 一个投研团队。
 
 > 📮 **仓库是全量框架，公众号是精选。** 真正值得深研的公司，加上报告之外我自己的判断与取舍，都在微信公众号「**复利炼丹炉**」——[扫码关注 ↓](#精选研究首发于公众号)
 
@@ -52,7 +52,7 @@
 
 ## 为什么不能直接问 AI？
 
-你当然可以直接问 Claude："帮我分析拼多多值不值得买"。你会得到一篇"一方面...另一方面..."的平衡分析，最后以"投资有风险，请自行判断"收尾。
+你当然可以直接问 AI："帮我分析拼多多值不值得买"。你会得到一篇"一方面...另一方面..."的平衡分析，最后以"投资有风险，请自行判断"收尾。
 
 **这种分析看起来对，但没法拿来做决策。**
 
@@ -150,7 +150,7 @@ AI Berkshire 确保：**同样的输入 → 结构一致、深度一致的输出
 
 **三层设计哲学**：
 - **Skill 层**：16 个业务入口覆盖数据、快筛、公司、财报、行业、风险、论文与市场级/IPO 研究，另有 1 个受治理的全量编排入口（契约 13 单元）
-- **Agent 层**：团队型 skill（如 `/investment-team`、`/earnings-review`）由 Team Lead 并行调度 4 个大师视角 Agent——各自独立搜索、独立判断、互相挑战，最后综合研判；轻量 skill 不经过这一层，直连工具快进快出
+- **Agent 层**：团队型 skill（如 `/investment-team`、`/earnings-review`）由 Team Lead 用 WorkBuddy 原生 Agent 并行调度 4 个大师视角 Agent——各自独立搜索、独立判断、互相挑战，最后综合研判；轻量 skill 不经过这一层，直连工具快进快出
 - **工具层**：精确计算、实时检索、报告抽检——保证每份报告的数据严谨性可验证
 
 ### 单公司全量分析（WorkBuddy）
@@ -232,99 +232,37 @@ python3 scripts/full_analysis.py start \
 
 想控制成本时，优先调整 workflow，而不是期待完整深度研究变得便宜：快速排除公司可先用 [`/quality-screen`](skills/quality-screen.md)，股价异动归因可用 [`/news-pulse`](skills/news-pulse.md)。只有当结果值得继续深入时，再运行 [`/investment-research`](skills/investment-research.md) 或 [`/investment-team`](skills/investment-team.md)。
 
-### 1. 安装 AI 客户端
+### 1. 环境
 
-本仓库保留同一套 canonical workflow，并分别提供 Claude Code commands 与 Codex skills。按你使用的客户端安装即可。
-
-Claude Code 用户：
-
-```bash
-npm install -g @anthropic-ai/claude-code
-```
-
-Codex 用户：
-
-```bash
-# macOS / Linux
-curl -fsSL https://chatgpt.com/codex/install.sh | sh
-
-# 或使用 npm
-npm install -g @openai/codex
-
-# 或使用 Homebrew
-brew install --cask codex
-
-# 验证安装
-codex --version
-```
-
-Windows 用户可使用官方 PowerShell 安装命令：`powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"`。
-
-如果 `codex --version` 能正常输出版本号，就可以继续安装本项目的 Codex skills。
-
-#### 减少授权确认
-
-这些 skills 会频繁调用工具，Claude Code 默认会逐次请求授权确认。这个行为来自 Claude Code 客户端权限机制，不是本仓库可以修改的默认设置。
-
-如果你信任当前 workflow，并且在可信环境中运行，可以用 Claude Code 的跳过权限确认模式启动：
-
-```bash
-claude --dangerously-skip-permissions
-```
-
-注意：该模式会关闭 Claude Code 的工具审批保护，只应在你信任仓库、命令和工作目录的情况下使用。
+- [WorkBuddy](https://www.workbuddy.cn)——本仓库唯一支持的运行环境（`docs/adr/0004-single-target-workbuddy-pipeline.md`）
+- Python 3（`tools/`、`scripts/` 的运行依赖）
 
 ### 2. 安装 Skills
 
-Claude Code 用户安装（macOS / Linux）：
+`skills/*.md` 是权威源。WorkBuddy 从用户级 skill 目录 `~/.workbuddy/skills/<name>/SKILL.md` 发现它们，这些副本由仓库外的用户级同步器 `~/.workbuddy/berkshire-skill-sync/sync.py` 从权威源派生：
 
 ```bash
 # 克隆仓库
 git clone https://github.com/xbtlin/ai-berkshire.git
-
-# 复制 skills 到 Claude Code 全局 commands 目录
 cd ai-berkshire
-./scripts/install-claude-commands.sh
+
+# 生成/更新用户级副本；--check 只校验漂移（漂移则 exit 1）
+python3 ~/.workbuddy/berkshire-skill-sync/sync.py
+python3 ~/.workbuddy/berkshire-skill-sync/sync.py --check
 ```
 
-Claude Code 用户安装（Windows PowerShell / Command Prompt）：
-
-```bat
-git clone https://github.com/xbtlin/ai-berkshire.git
-cd ai-berkshire
-.\scripts\install-claude-commands.bat
-```
-
-Codex 用户安装（macOS / Linux）：
-
-```bash
-# 克隆仓库
-git clone https://github.com/xbtlin/ai-berkshire.git
-
-# 生成并安装 Codex skills 到 ~/.codex/skills
-cd ai-berkshire
-./scripts/install-codex-skills.sh
-```
-
-Codex 用户安装（Windows PowerShell / Command Prompt）：
-
-```bat
-git clone https://github.com/xbtlin/ai-berkshire.git
-cd ai-berkshire
-.\scripts\install-codex-skills.bat
-```
-
-仓库维护两套入口：`skills/*.md` 是 Claude Code command 权威源；`codex-skills/*/SKILL.md` 是 Codex skill 包，由 `scripts/sync-codex-skills.py` 从 `skills/*.md` 自动生成，为 Codex 侧规范目标。
+仓库内不提供安装脚本。编排 skill 的生产适配器镜像在 `workbuddy-skills/full-company-analysis-workbuddy/SKILL.md`，由 `python3 scripts/sync-workbuddy-skills.py` 从 `skills/full-company-analysis-workbuddy.md` 逐字节同步，`--check` 校验一致性。
 
 ### 3. 使用
 
-在 Claude Code 中直接调用：
+在 WorkBuddy 中直接调用：
 
 ```bash
 # 深度研究
 /investment-research 腾讯
 /investment-team 美团
 /management-deep-dive 王兴 美团
+/serenity-perspective 宁德时代
 
 # 财报分析
 /earnings-review 腾讯 2025Q4
@@ -346,22 +284,6 @@ cd ai-berkshire
 
 # 单公司全量分析
 /full-company-analysis-workbuddy 格力电器 000651.SZ
-```
-
-在 Codex 中安装后重启 Codex，然后直接按 skill 名称描述任务，例如：
-
-```text
-使用 investment-research 研究腾讯
-使用 earnings-review 分析 PDD 2025年报
-使用 industry-analysis 精选 AI算力
-使用 bottleneck-hunter 扫描 AI基础设施瓶颈
-使用 full-company-analysis-workbuddy 完整研究格力电器
-```
-
-如果安装了 Codex slash prompts，重启 Codex 后也可以在 `/` 菜单里搜索这些 prompt。Codex 官方的 custom prompt 入口通常显示为 `prompts:<name>`，例如：
-
-```text
-/prompts:investment-research 腾讯
 ```
 
 ---
