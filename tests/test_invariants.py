@@ -35,21 +35,9 @@ OWN_CLIS = {
 # 那不是"扫描有边界"，那是"扫描有黑洞"。改为逐文件登记：默认全仓纳入扫描，
 # 想豁免必须在此显式列出并写明理由，新增文件一律先红再决定。
 LEGACY_ALLOWLIST = {
-    "CHANGELOG.md": "发版记录：历史版本条目必须保留当时的真实标识",
+    "docs/archive/CHANGELOG-archive-2026-07-to-2026-08.md": "v3.9.x 及更早的发版记录归档，保留当时的真实标识",
     "skills/.darwin-results.tsv": "Darwin 评分档案：历史行按当时的 skill_id 记录",
-    "docs/ashare-data-tiered-upgrade-plan.md": "历史规划档案（改名前）",
-    "docs/superpowers/plans/2026-07-18-full-company-analysis-review-fixes.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-19-tushare-market-precedence.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-19-tushare-verification-source.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-20-ashare-full-analysis-integrity-fixes.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-20-full-analysis-true-multiagent-orchestration.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-23-full-analysis-unattended-reliability.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-25-full-analysis-quality-closure.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-07-30-full-analysis-token-cost.md": "dated plan 史实",
-    "docs/superpowers/plans/2026-08-01-full-analysis-wave-scheduling-and-preflight.md": "dated plan 史实",
-    "docs/superpowers/specs/2026-07-17-full-company-analysis-skill-design.md": "dated spec 史实",
-    "docs/superpowers/specs/2026-07-19-tushare-verification-source-design.md": "dated spec 史实",
-    "docs/superpowers/specs/2026-07-23-full-analysis-unattended-reliability-design.md": "dated spec 史实",
+    "docs/ashare-data-tiered-upgrade-plan.md": "ashare-data 分级决策记录（skills/ashare-data.md、tools/ashare_data.py 仍引用）",
 }
 
 # 守卫自身的源码路径：不得把守卫源码当活跃真源来扫描，否则会自我误报（v3.4.11 自红根因）

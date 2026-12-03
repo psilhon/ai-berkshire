@@ -121,7 +121,6 @@ ACTIVE_DOCS = (
     "SKILLS-GUIDE.md",
     "AGENTS.md",
     "CONTEXT.md",
-    "CONTRIBUTING.md",
     "scripts/check.sh",
 )
 

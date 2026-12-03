@@ -4,7 +4,6 @@ __pycache__/
 *.pyc
 .worktrees/
 /tmp/
-logs/command-log.jsonl
 # Superpowers 工具私有状态目录（本地使用，不入库）
 .superpowers/
 # 雪球爬虫登录态缓存（含 cookies，本地使用）
@@ -33,16 +32,7 @@ logs/command-log.jsonl
 # 打包产物（如 skills_*.zip）
 *.zip
 
-# ===== 全量分析运行时 / 一次性辅助脚本：本地私有，不入库 =====
-# 运行时产物：analysis attempts、manifest 状态、租约与心跳数据
-/evidence/
-# 本地运行/派发辅助（头部自标"未提交"，仅供端到端验证）
-tools/_dispatch_helper.py
-tools/_submit_helper.py
-# 单公司一次性提交辅助（硬编码 local/ 私有 run 路径，仅供本地端到端验证）
-tools/_tfwd_gen_specs.py
-tools/_tfwd_submit.py
-scripts/lease_keeper.py
+# ===== 本地一次性辅助脚本：不入库 =====
 # 一次性修复脚本（fix_*.py）与备份文件（*.bak-*）
 fix_*.py
 *.bak-*

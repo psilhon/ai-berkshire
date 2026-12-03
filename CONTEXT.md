@@ -1,6 +1,6 @@
 # CONTEXT.md — AI Berkshire 领域文档
 
-> 本文件是 berkshire 仓库的**领域词汇表（ubiquitous language）与约定**入口，供 Agent skills（见 `docs/agents/`）与日常投研任务引用。
+> 本文件是 berkshire 仓库的**领域词汇表（ubiquitous language）与约定**入口，供 Agent skills 与日常投研任务引用。
 > 由 `/domain-modeling` 按需扩展；当前为骨架版，术语随项目演进补充。
 
 ## 领域概览
@@ -17,7 +17,7 @@
 | 全量公司分析（full-company-analysis-workbuddy） | 单一公司端到端投研编排 + 验收体系（WorkBuddy 编排器，lean 模式；含启动/收口两个用户确认门） | `tools/full_analysis_contract.json` |
 | 单一目标 Skill 管线 | `skills/*.md` 为权威源，仓库内只生成 WorkBuddy 生产适配器（逐字节镜像） | `docs/adr/0004-single-target-workbuddy-pipeline.md` |
 | 金融严谨（financial rigor） | Decimal 精确计算、多源交叉验证、报告审计 | `tools/financial_rigor.py` / `tools/report_audit.py` |
-| ADR | 架构决策记录，存于 `docs/adr/` | `docs/agents/domain.md` |
+| ADR | 架构决策记录，存于 `docs/adr/` | `docs/adr/README.md` |
 
 ## 约定
 
@@ -34,9 +34,8 @@
 /
 ├── CONTEXT.md            ← 本文件（领域词汇表）
 ├── AGENTS.md / SKILLS-GUIDE.md / README.md ← 行为与使用规范
-├── architecture-and-skills-guide.html ← 架构速览（根目录）
-├── docs/adr/             ← 架构决策记录（见 README）
-├── docs/agents/          ← Agent 相关文档（含 domain.md）
+├── docs/adr/             ← 架构决策记录（见 docs/adr/README.md）
+├── docs/archive/         ← 已归档的计划与 v3.10 以前的发版记录
 ├── skills/*.md           ← Skill 权威源（18 个：16 业务 + 1 编排 + 1 路由参考）
 ├── workbuddy-skills/     ← WorkBuddy 生产适配器镜像（与权威源字节一致）
 ├── tools/*.py            ← 金融校验 / 数据工具 / 全量分析编排链

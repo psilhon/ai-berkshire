@@ -17,8 +17,8 @@ validation tools. WorkBuddy is the only supported runtime (ADR-0004,
   `skills/full-company-analysis-workbuddy.md`.
 - `docs/`: design notes and decision records.
   - `docs/adr/`: architecture decision records (read before re-proposing a refactor).
-  - `docs/superpowers/`: **historical** SDD plans/specs from past pipeline runs
-    (kept for traceability, not part of any current workflow).
+  - `docs/archive/`: superseded plans and the pre-v3.10 changelog (not part of any
+    current workflow).
 
 ## Source-of-truth Rules
 

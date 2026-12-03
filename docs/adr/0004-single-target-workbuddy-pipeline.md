@@ -17,7 +17,7 @@
 
 - `~/.codex/skills/` 下的 berkshire 副本停在 2026-08-03，落后仓库源多个版本
   （无 `industry-analysis`、`serenity-perspective`，仍含已合并删除的 `industry-research` / `industry-funnel`）。
-- `~/.claude/commands/` 下的副本停在 2026-07，仍含已废弃的 `full-company-analysis.md`。
+- `~/.claude/commands/` 下的副本停在 2026-07，仍含已废弃的旧版编排命令文件（改名前、不带 `-workbuddy` 后缀的前身）。
 - Codex 生成链却仍在收税：每次改 `skills/` 都要跑同步、`check.sh` 与 CI 各占一步、
   3 个测试文件（29 + 17 + 13 处引用）只为守护无人使用的产物；`codex-skills/`
   还托管着一份没有 `skills/*.md` 源的手写包 `investment-memo-craft`，是管线里的例外。
