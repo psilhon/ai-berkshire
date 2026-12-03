@@ -12,7 +12,7 @@
 
 > 📮 **仓库是全量框架，公众号是精选。** 真正值得深研的公司，加上报告之外我自己的判断与取舍，都在微信公众号「**复利炼丹炉**」——[扫码关注 ↓](#精选研究首发于公众号)
 
-[实盘业绩](#real-track-record) · [为什么不能直接问AI](#为什么不能直接问-ai) · [Skills 一览](#skills-一览13-个业务-skill--1-个编排-skill) · [快速开始](#快速开始) · [实战报告](#实战研究报告) · [设计理念](#设计理念) · [公众号](#精选研究首发于公众号)
+[实盘业绩](#real-track-record) · [为什么不能直接问AI](#为什么不能直接问-ai) · [Skills 一览](#skills-一览16-个业务-skill--1-个编排-skill--1-个路由参考) · [快速开始](#快速开始) · [实战报告](#实战研究报告) · [设计理念](#设计理念) · [公众号](#精选研究首发于公众号)
 
 ---
 
@@ -166,7 +166,7 @@ python3 scripts/full_analysis.py start \
 
 ---
 
-## Skills 一览（15 个业务 Skill + 1 个编排 Skill + 1 个路由参考）
+## Skills 一览（16 个业务 Skill + 1 个编排 Skill + 1 个路由参考）
 
 ### 🔬 深度研究类
 
@@ -175,6 +175,7 @@ python3 scripts/full_analysis.py start \
 | [`/investment-research`](skills/investment-research.md) | 四大师综合深度分析 | 对一家上市公司进行全方位投资研究 |
 | [`/investment-team`](skills/investment-team.md) | 多Agent并行投研团队 | 4个Agent并行研究，最快速、最全面 |
 | [`/management-deep-dive`](skills/management-deep-dive.md) | 管理层纵深研究 | "买股票就是买人"——当管理层是核心变量时深挖 |
+| [`/serenity-perspective`](skills/serenity-perspective.md) | 产业链卡脖子 × 机构行为视角 | 复核候选"是否真卡脖子 / 机构在不在背后"：四心智模型 + 12 条启发式，作 `/investment-research` 产业链章节的视角输入 |
 | [`/a-share-prospectus-analysis`](skills/a-share-prospectus-analysis.md) | A股招股书深度分析 | 打新/IPO 研究：概念层六步 + 操作层九步精读（含步骤9 需求真实性检验/买单主体分解）+ 七缺口补强 + 同业横向对比 H1–H4 |
 
 ### 📊 财报分析类
@@ -367,7 +368,7 @@ cd ai-berkshire
 
 ## 各 Skill 详细介绍
 
-各 Skill 的完整使用说明（触发场景、核心工作流、调用示例、适用/不适用边界）见 **`SKILLS-GUIDE.md`**——17 个 canonical（15 业务 + 1 编排 + 1 路由参考 `industry-routing`）全登记，含选择建议路由表。此处仅保留一页速览：
+各 Skill 的完整使用说明（触发场景、核心工作流、调用示例、适用/不适用边界）见 **`SKILLS-GUIDE.md`**——18 个 canonical（16 业务 + 1 编排 + 1 路由参考 `industry-routing`）全登记，含选择建议路由表。此处仅保留一页速览：
 
 | Skill | 一句话 | 详见 |
 |---|---|---|
@@ -378,6 +379,7 @@ cd ai-berkshire
 | `/investment-research` | 单公司四大师综合深研 | SKILLS-GUIDE |
 | `/investment-team` | 高重要性公司 4 Agent 并行多视角 | SKILLS-GUIDE |
 | `/management-deep-dive` | 管理层诚信/执行/资本配置纵深 | SKILLS-GUIDE |
+| `/serenity-perspective` | 产业链卡脖子 × 机构行为视角复核（契约外独立） | SKILLS-GUIDE |
 | `/earnings-review` | 最新财报四大师精读 | SKILLS-GUIDE |
 | `/industry-analysis` | 行业全景（逻辑链→产业链全景）+ 精选（硬指标去劣→终选 3 家），模式 A/B 一体 | SKILLS-GUIDE |
 | `/bottleneck-hunter` | 产业链物理瓶颈挖掘 | SKILLS-GUIDE |

@@ -17,7 +17,7 @@
 
 ### 🔧 变更 (Changed)
 
-- 无（纯新增，未触碰契约 `tools/full_analysis_contract.json` 与既有 skill）。
+- **`README.md` 对账（v3.10.16 修订）**：Skills 一览标题与锚点 15→16 业务（原锚点仍指向"13 个业务"，点击即失效）、canonical 计数 17→18；深度研究类表格与一页速览各补 `serenity-perspective` 一行。未触碰契约 `tools/full_analysis_contract.json` 与既有 skill。
 
 ---
 
