@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import re
+import sys
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal, DecimalException
@@ -40,9 +42,58 @@ def index(data):
     return by_id
 
 
+SCHEMA = "research-plan/v2"
+BASIS = ("unit", "currency", "period", "start", "comparison", "scope")
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_basis(row):
+    key = row["id"]
+    if row.get("availability") not in ("confirmed", "watch_only") or not _text(row.get("evidence")):
+        raise ValueError(f"{key} 需标明 availability 和数据可得性依据 evidence")
+    basis = row.get("basis")
+    if not isinstance(basis, dict) or set(basis) != set(BASIS):
+        raise ValueError(f"{key} 的 basis 需且仅需以下字段：{', '.join(BASIS)}")
+    for field in BASIS:
+        if not _text(basis[field]):
+            raise ValueError(f"{key} 的 basis.{field} 不能为空")
+    if not re.fullmatch(r"[A-Z]{3}|N/A", basis["currency"]):
+        raise ValueError(f"{key} currency 请用三位大写币种代码或 N/A")
+    period = basis["period"]
+    comparison = basis["comparison"]
+    if comparison not in ("level", "yoy", "qoq") or (comparison == "qoq" and period != "quarter"):
+        raise ValueError(f"{key} comparison 需为 level、yoy 或单季 qoq")
+    # 以含首尾的自然日数核对常见财期。非标准财期可明确指定 interval。
+    days = (day(row["due"]) - day(basis["start"])).days + 1
+    spans = {"point": (1, 1), "quarter": (90, 92), "ytd": (1, 366),
+             "annual": (365, 366), "ttm": (365, 366), "interval": (1, None)}
+    if period not in spans:
+        raise ValueError(f"{key} 无效 period：{period}")
+    low, high = spans[period]
+    if days < low or (high is not None and days > high):
+        raise ValueError(f"{key} 期间长度 {days} 天与 {period} 不符")
+
+
+def _differences(row, obs):
+    expected = dict(row["basis"], end=row["due"])
+    actual = obs.get("basis")
+    if not isinstance(actual, dict):
+        actual = {}
+    return {key: {"expected": expected.get(key), "observed": actual.get(key)}
+            for key in sorted(expected.keys() | actual.keys())
+            if key not in expected or actual.get(key) != expected[key]}
+
+
 def plan_template(raw):
     plan = json.loads(raw, parse_float=Decimal)
     items = index(plan)
+    registered = plan.get("schema") == SCHEMA
+    if not registered and ("schema" in plan or any(
+            {"basis", "availability", "evidence"} & row.keys() for row in items.values())):
+        raise ValueError(f"请指定受支持的 schema：{SCHEMA}")
     if not items:
         raise ValueError("计划为空")
     start = day(plan["as_of"])
@@ -52,6 +103,10 @@ def plan_template(raw):
             raise ValueError(f"{key} 需要指标名称和晚于计划日的到期日")
         kind = row["kind"]
         blank = dict(id=key, observed_on=None, actual=None, sources=[])
+        if registered:
+            _validate_basis(row)
+            blank["basis"] = dict.fromkeys((*BASIS, "end"))
+            blank["unavailable_reason"] = None
         if kind == "forecast":
             number(row["expected"])
         elif kind in ("assumption", "valuation"):
@@ -102,7 +157,11 @@ def _score(row, obs, metrics):
 
 
 def review(raw, observations, cutoff):
-    plan, template = plan_template(raw)
+    return _review(*plan_template(raw), observations, cutoff)
+
+
+def _review(plan, template, observations, cutoff):
+    registered = plan.get("schema") == SCHEMA
     observed = index(observations)
     if observations.get("plan_sha256") != template["plan_sha256"]:
         raise ValueError("计划版本不匹配，请使用当时的原始计划")
@@ -116,18 +175,36 @@ def review(raw, observations, cutoff):
         obs = observed.get(key, {})
         detail = {"id": key, "metric": row["metric"], "status": "pending"}
         details.append(detail)
+        if registered and row["availability"] == "watch_only":
+            detail.update(status="watch_only", reason=row["evidence"])
+            continue
         if due > cutoff:
             continue
         detail["status"] = "missing"
-        if obs.get("actual") is None or not obs.get("observed_on"):
-            continue
-        if row["kind"] == "relative_return" and obs.get("benchmark_pct") is None:
+        if not obs.get("observed_on"):
+            if registered and obs.get("unavailable_reason") is not None:
+                raise ValueError(f"{key} 需填写确认不可得的日期 observed_on")
             continue
         when = day(obs["observed_on"])
         if when > cutoff:
             continue
+        # 提前披露的中期数据不能用于全年目标，也不能中断其他条目的复盘。
+        if registered and obs.get("actual") is not None:
+            differences = _differences(row, obs)
+            if differences:
+                detail.update(status="basis_mismatch", differences=differences)
+                continue
         if when < due:
             raise ValueError(f"{key} 观察日早于到期日")
+        if registered and obs.get("unavailable_reason") is not None:
+            if not _text(obs["unavailable_reason"]) or obs.get("actual") is not None:
+                raise ValueError(f"{key} 数据不可得时需填写具体原因并将 actual 留空")
+            detail.update(status="unavailable", reason=obs["unavailable_reason"])
+            continue
+        if obs.get("actual") is None:
+            continue
+        if row["kind"] == "relative_return" and obs.get("benchmark_pct") is None:
+            continue
         sources = obs.get("sources")
         if not isinstance(sources, list) or len({source_identity(s) for s in sources} - {None}) < 2:
             detail["status"] = "insufficient_sources"
@@ -150,31 +227,45 @@ def review(raw, observations, cutoff):
         values = metrics[name]
         summary[name] = {"n": len(values), "mean": str(sum(values, Decimal(0)) / len(values))
                          if values else None}
-    counts = {status: sum(d["status"] == status for d in details)
-              for status in ("pending", "missing", "insufficient_sources", "reviewed")}
-    return {"as_of": cutoff.isoformat(), "plan_sha256": template["plan_sha256"],
-            "counts": counts, "metrics": summary, "awaiting_revision": awaiting_revision,
-            "items": details}
+    statuses = ("pending", "missing", "insufficient_sources", "reviewed")
+    if registered:
+        statuses += ("watch_only", "unavailable", "basis_mismatch")
+    counts = {status: sum(d["status"] == status for d in details) for status in statuses}
+    result = {"as_of": cutoff.isoformat(), "plan_sha256": template["plan_sha256"],
+              "counts": counts, "metrics": summary, "awaiting_revision": awaiting_revision,
+              "items": details}
+    if registered:
+        result["plan_schema"] = SCHEMA
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-plan", action="store_true", help="检查新版计划的口径与数据可得性声明")
     mode.add_argument("--template", action="store_true", help="展示待填观察清单")
     mode.add_argument("--observations", type=Path)
     parser.add_argument("--as-of", type=day, help="复盘截止日 YYYY-MM-DD")
     parser.add_argument("--output", type=Path, help="新建 JSON 文件，默认输出到终端")
     args = parser.parse_args()
     try:
-        raw = args.plan.read_bytes()
-        if args.template:
-            _, result = plan_template(raw)
+        plan, template = plan_template(args.plan.read_bytes())
+        if args.check_plan:
+            if plan.get("schema") != SCHEMA:
+                parser.error(f"新计划登记需要 schema={SCHEMA}，旧计划仍可原样复盘")
+            result = {"schema": SCHEMA, "plan_sha256": template["plan_sha256"]}
+            for status in ("confirmed", "watch_only"):
+                result[status] = [r["id"] for r in plan["items"] if r["availability"] == status]
+        elif args.template:
+            result = template
         else:
             if not args.as_of:
                 parser.error("复盘需要 --as-of")
             data = json.loads(args.observations.read_bytes(), parse_float=Decimal)
-            result = review(raw, data, args.as_of)
+            result = _review(plan, template, data, args.as_of)
+        if "schema" not in plan:
+            print("旧计划仅按原规则复算，未核对币种、期间、统计范围及数据可得性。", file=sys.stderr)
         text = json.dumps(result, ensure_ascii=False, indent=2, default=str)
         if args.output:
             with args.output.open("x", encoding="utf-8") as stream:

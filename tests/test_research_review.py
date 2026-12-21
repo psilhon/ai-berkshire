@@ -88,3 +88,141 @@ class ReviewTests(unittest.TestCase):
         self.rows[0]["observed_on"] = "2025-01-01"
         with self.assertRaises(ValueError):
             review(self.raw, self.data, self.cutoff)
+
+
+class RegisteredPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.basis = dict(currency="CNY", unit="%", period="quarter", start="2026-07-01",
+                          comparison="yoy", scope="产品甲全球销售额")
+        self.row = dict(id="sales", metric="示例公司产品甲销售同比", kind="assumption",
+                        low="30", due="2026-09-30", basis=self.basis,
+                        availability="confirmed", evidence="季报产品表与行业数据库均有同口径历史值")
+        self.plan = dict(schema="research-plan/v2", as_of="2026-07-15", items=[self.row])
+        self.cutoff = date(2026, 12, 1)
+
+    def prepare(self):
+        raw = json.dumps(self.plan).encode()
+        _, data = plan_template(raw)
+        return raw, data
+
+    def observed(self):
+        raw, data = self.prepare()
+        data["items"][0].update(actual=27, observed_on="2026-11-05", sources=["甲", "乙"],
+                                basis=dict(self.basis, end=self.row["due"]))
+        return raw, data
+
+    def test_template_requires_independent_observation(self):
+        _, data = self.prepare()
+        self.assertEqual(data["items"][0]["basis"], dict.fromkeys((*self.basis, "end")))
+        raw, data = self.observed()
+        result = review(raw, data, self.cutoff)
+        self.assertEqual(result["metrics"]["assumption_hit_pct"], dict(n=1, mean="0"))
+
+    def test_basis_changes_cannot_improve_score(self):
+        for key, value in dict(currency="USD", unit="倍", start="2026-01-01",
+                               end="2026-06-30", period="ytd", comparison="qoq",
+                               scope="公司合并收入").items():
+            with self.subTest(field=key):
+                raw, data = self.observed()
+                data["items"][0].update(actual=34, requires_revision=True)
+                data["items"][0]["basis"][key] = value
+                result = review(raw, data, self.cutoff)
+                self.assertEqual(result["counts"]["basis_mismatch"], 1)
+                self.assertIn(key, result["items"][0]["differences"])
+                self.assertEqual(result["metrics"]["assumption_hit_pct"]["n"], 0)
+                self.assertFalse(result["awaiting_revision"])
+
+    def test_missing_basis_does_not_inherit_plan(self):
+        raw, data = self.observed()
+        del data["items"][0]["basis"]
+        self.assertEqual(review(raw, data, self.cutoff)["counts"]["basis_mismatch"], 1)
+
+    def test_watch_only_and_late_disclosure(self):
+        self.row.update(availability="watch_only", evidence="缺少分部季度成本")
+        raw, data = self.observed()
+        result = review(raw, data, self.cutoff)
+        self.assertEqual(result["counts"]["watch_only"], 1)
+        self.assertEqual(result["metrics"]["assumption_hit_pct"]["n"], 0)
+        self.row.update(availability="confirmed")
+        raw, data = self.observed()
+        obs = data["items"][0]
+        obs.update(actual=None, unavailable_reason="本季停止披露")
+        self.assertEqual(review(raw, data, self.cutoff)["counts"]["unavailable"], 1)
+        early = review(raw, data, date(2026, 10, 1))
+        self.assertEqual(early["counts"]["missing"], 1)
+        self.assertNotIn("本季停止披露", str(early))
+        obs["actual"] = 34
+        with self.assertRaises(ValueError):
+            review(raw, data, self.cutoff)
+
+    def test_period_and_missing_fields_rejected_at_registration(self):
+        for patch in (dict(currency=""), dict(period="annual"), dict(period="ytd", comparison="qoq"),
+                      dict(start="2026-09-30"), dict(scope=" "), dict(comparison="growth"),
+                      dict(unit=None), dict(currency="人民币")):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                self.row["basis"] = dict(self.basis, **patch)
+                self.prepare()
+        self.row["basis"] = self.basis
+        for field in ("evidence", "availability"):
+            saved = self.row.pop(field)
+            with self.assertRaises(ValueError):
+                self.prepare()
+            self.row[field] = saved
+
+    def test_unrecognized_or_omitted_version_never_silently_downgrades(self):
+        self.plan["schema"] = "research-plan/v3"
+        with self.assertRaises(ValueError):
+            self.prepare()
+        del self.plan["schema"]
+        with self.assertRaises(ValueError):
+            self.prepare()
+
+    def test_annual_target_cannot_be_evaluated_with_interim_roe(self):
+        self.row.update(metric="年度加权 ROE", due="2026-12-31", low="6")
+        self.basis.update(start="2026-01-01", period="annual", scope="合并报表加权 ROE",
+                          comparison="level")
+        raw, data = self.observed()
+        obs = data["items"][0]
+        obs.update(actual="5.79", observed_on="2026-10-31")
+        obs["basis"].update(period="ytd", end="2026-09-30")
+        early = review(raw, data, self.cutoff)
+        self.assertEqual(early["counts"]["pending"], 1)
+        # 到期后重新读取原来那条中期记录，不能把它当成全年值。
+        result = review(raw, data, date(2027, 4, 1))
+        self.assertEqual(result["counts"]["basis_mismatch"], 1)
+        self.assertEqual(result["metrics"]["assumption_hit_pct"]["n"], 0)
+
+    def test_documented_example_and_cli(self):
+        root = Path(__file__).resolve().parents[1]
+        tool = root / "tools/research_review.py"
+        guide = (root / "docs/research-review.md").read_text(encoding="utf-8")
+        plan, observation = [block.split("```")[0] for block in guide.split("```json")[1:]]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "plan.json"
+            path.write_text(plan, encoding="utf-8")
+            args = [sys.executable, tool, "--plan", path]
+            check = json.loads(subprocess.check_output([*args, "--check-plan"]))
+            self.assertEqual(check["confirmed"], ["A1"])
+            self.assertEqual(check["watch_only"], ["A2"])
+            data = json.loads(subprocess.check_output([*args, "--template"]))
+            self.assertEqual(data["plan_sha256"], check["plan_sha256"])
+            data["items"][0] = json.loads(observation)
+            obs = Path(temp) / "observations.json"
+            obs.write_text(json.dumps(data), encoding="utf-8")
+            result = json.loads(subprocess.check_output(
+                [*args, "--observations", obs, "--as-of", "2025-11-30"]))
+            self.assertEqual(result["counts"]["watch_only"], 1)
+            self.assertEqual(result["metrics"]["assumption_hit_pct"], dict(n=1, mean="0"))
+            self.assertEqual(result["metrics"]["revision_days"], dict(n=1, mean="3"))
+
+    def test_cli_rejects_old_plan_for_new_registration(self):
+        path = Path(__file__).resolve().parents[1] / "tools/research_review.py"
+        with tempfile.TemporaryDirectory() as temp:
+            plan = Path(temp) / "old.json"
+            plan.write_text(json.dumps({"as_of": "2025-01-01", "items": [
+                dict(id="old", kind="assumption", metric="旧指标", low="20", due="2025-03-31")
+            ]}), encoding="utf-8")
+            result = subprocess.run([sys.executable, path, "--plan", plan, "--check-plan"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("research-plan/v2", result.stderr)
