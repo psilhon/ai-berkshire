@@ -5,6 +5,7 @@ import contextlib
 import io
 import sys
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -194,7 +195,7 @@ class TestNegativeNumbers(unittest.TestCase):
 
     def test_negative_kv_value_extracted(self):
         points, _ = quiet(ra.extract_data_points, "经营现金流：-25.8亿元\n")
-        self.assertEqual([p["reported_value"] for p in points], [-25.8])
+        self.assertEqual([p["reported_value"] for p in points], [Decimal("-25.8")])
 
     def test_range_values_not_misread_as_negative(self):
         md = "| 指标 | 区间 |\n|---|---|\n| PB | 1-1.5倍 |\n"
@@ -211,7 +212,7 @@ class TestNegativeNumbers(unittest.TestCase):
 
     def test_fullwidth_minus_sign_preserved(self):
         points, _ = quiet(ra.extract_data_points, "经营现金流：－25.8亿元\n")
-        self.assertEqual([p["reported_value"] for p in points], [-25.8])
+        self.assertEqual([p["reported_value"] for p in points], [Decimal("-25.8")])
 
 
 class TestYearSkipCounted(unittest.TestCase):
@@ -251,14 +252,14 @@ class TestExplanationColumnFilter(unittest.TestCase):
     def test_explanation_columns_not_extracted(self):
         points, _ = quiet(ra.extract_data_points, self.MD)
         values = [p["reported_value"] for p in points]
-        self.assertNotIn(4.83, values)
+        self.assertNotIn(Decimal("4.83"), values)
         self.assertNotIn(2024, values)
         self.assertNotIn(12, values)
 
     def test_metric_columns_survive(self):
         points, _ = quiet(ra.extract_data_points, self.MD)
         values = [p["reported_value"] for p in points]
-        self.assertIn(195.56, values)
+        self.assertIn(Decimal("195.56"), values)
         self.assertIn(1500, values)
         self.assertIn(56, values)
 
@@ -270,7 +271,7 @@ class TestExplanationColumnFilter(unittest.TestCase):
         points, _ = quiet(ra.extract_data_points, md)
         values = [p["reported_value"] for p in points]
         self.assertIn(815, values)
-        self.assertIn(1.6, values)
+        self.assertIn(Decimal("1.6"), values)
 
     def test_prefix_explanation_header_still_killed(self):
         # 前缀形态的真说明列（口径说明）仍要跳过

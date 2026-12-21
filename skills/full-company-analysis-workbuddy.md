@@ -60,6 +60,8 @@ python3 scripts/full_analysis.py next-work --run-root <run_root>
    退出码 0 = 通过；非 0 = 发现实质错误（实质章节数 / 分歧交锋 / 标题占比 / 数据截止日·来源·免责三锚 / 字节下限），Agent 必须**修复报告后重跑 self-check**，或显式 `mark-failed` 声明放弃。**质量由 skill 自身在移交前确保**，Gate 仅在 submit-result 再做一次边界兜底（同一套 `_substance_errors`），双重保险但不重复劳动。
 5. Agent 自我校验通过后调用 `submit-result`（如用生成器，运行 `mk_result_bundle` 生成 result.json；空账本合法，无 PLACEHOLDER）。
 
+**可选用量记录**：平台能提供真实输入、输出字节数时，按 `SKILLS-GUIDE.md` 的 `record-usage` 示例登记本次调用，未知的耗时、Token 和美元费用留空。用 `python3 scripts/full_analysis.py usage --run-root <run_root>` 查看已登记合计。缺少用量不阻断报告交付，禁止估填。
+
 > 编排已极简（优化点 2）：lean 模式**完全没有租约 / job-started / heartbeat / record-failure / 波次白名单**。next-work 直接返回就绪单元，Agent 完成后尽快 submit-result 即可；不存在租约过期被拒的情形，也无需轮询或等待。
 
 **多角色 skill 真扇出**：当 `roles.mode == "fanout"` 时，为 `required_roles` 中每个角色启动独立原生 Agent，各自产出角色备忘录，最后由整合 Agent 读取全部备忘录产出正式报告（多角色备忘录缺失也会被 self-check / Gate 拦截）。

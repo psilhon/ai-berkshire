@@ -146,6 +146,7 @@ review-cadence: per-release
 
 **输出要求**：
 - 报告要详尽，使用Markdown表格呈现关键数据
+- 独立形成初判，提交前不读取其他角色的结论。列出最可能推翻本视角结论的证据及验证方法。
 - 每个分析维度要有明确结论和评分
 - 报告末尾要有该维度的总体结论
 - 报告标题和发送给 team-lead 的消息必须明确标注对应的命名视角，不得只写“商业/财务/行业/风险分析”
@@ -200,7 +201,7 @@ review-cadence: per-release
 | 李录 | 如何避免资本永久损失，十年确定性多高？ | | | | |
 
 #### 8. 分歧仲裁
-逐项列出四个视角之间的实质分歧、各自证据、证据质量和 team-lead 的仲裁结果。不得以多数表决代替证据判断；无法仲裁时明确保留分歧及其对结论的影响。
+保留各角色初判，区分事实、假设与价值判断分歧。检查共用信源和模型可能带来的共同盲点，四方一致时也须列出最强反证。逐项列出四个视角之间的实质分歧、各自证据、证据质量和 team-lead 的仲裁结果。不得以多数表决代替证据判断；无法仲裁时明确保留分歧及其对结论的影响。
 
 #### 9. 综合结论
 - 综合评分与一句话判断
@@ -221,25 +222,22 @@ review-cadence: per-release
 
 ### 第九步：数据抽检（准出流程）
 
-**准出口径以 `tools/report_audit.py` 为单一真源**（默认 15% 随机抽样；偏差 ≤ 1% 准出，> 1% 打回；最低核验点数由工具内置），skill 层不另设口径：
+**准出口径以 `tools/report_audit.py` 为单一真源**。将 `REPORT` 设为实际报告路径，`AUDIT` 设为本次全新的本地 JSON 文件路径（独立研究放在 `local/` 下，全量运行限本次 attempt 目录）。
 
 ```bash
-# Step 1 — 提取抽检清单（默认 15% 随机抽样）
-python3 tools/report_audit.py extract \
-  --report <报告文件路径>
+# Step 1 — 对最终版报告抽样，默认 15%
+python3 tools/report_audit.py extract --report "$REPORT" --output "$AUDIT"
 
-# Step 2 — 对清单每项从可靠信源取数（参见 skills/financial-data.md），
-#          填入 fetched_value / fetched_source / fetched_value2 / fetched_source2
+# Step 2 — 按 skills/financial-data.md 逐项取数，仅填 items 中的四个字段
+# fetched_value / fetched_source / fetched_value2 / fetched_source2
 
-# Step 3 — 输出三态判决（准出/证据不足/打回）
-python3 tools/report_audit.py verdict \
-  --results '<填好的JSON>' \
-  --report <报告文件名>
+# Step 3 — 用同一份报告和完整清单判决
+python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT"
 ```
 
-- **【准出】**：全部抽检点双源核验且偏差 ≤ 1% → 可发布
-- **【证据不足】**：有未核验/单一来源/两源冲突点 → 补齐第二来源后重跑
-- **【打回】**：偏差 > 1% → 修正对应数据后重新抽检，直到准出
+- **【准出】**：全部抽检点经两个独立发布方核验且偏差均 ≤ 1%。转载同一信源不能算双源，须核对原始出处。
+- **【证据不足】**：缺项、来源不足或两源冲突须补证复核。报告版本变化须重新抽样，禁止删点或换样求通过。
+- **【打回】**：任意点与所填全部信源偏差 > 1% → 修正报告后用新清单重新抽检。
 
 ### 第十步：清理团队
 

@@ -37,6 +37,7 @@ from run_layout import (  # noqa: E402
 # 状态文件 I/O 单一所有者（2026-08-30 候选②·完整版）：原子写/状态/账本收进 run_store，
 # runtime 只保留"何时写、写什么策略"（状态机流转、预算扣减等）。
 import run_store  # noqa: E402
+import full_analysis_usage as usage
 LEASE_MINUTES = 20  # 扇出单元基础 TTL（按角色数倍增）
 NON_FANOUT_LEASE_MINUTES = 40  # 非扇出单元 TTL（宏景 run 实证：mgmt ~35min、ind-research ~25min）
 BACKOFF_SECONDS = (60, 180)
@@ -590,53 +591,13 @@ def mark_failed(run_root: Path, skill_id: str, reason: str, *, retry: bool = Fal
 
 
 # ---------------------------------------------------------------- usage 计量
-USAGE_PHASES = {"work", "summary", "review"}
-
-
-def _usage_records(run_root: Path) -> list[dict]:
-    return run_store.read_usage(run_root)
-
-
-def _refresh_usage_summary(run_root: Path) -> dict:
-    """从 usage.jsonl 全量重算 manifest.usage_summary（幂等，单一真源=jsonl）。"""
-    records = _usage_records(run_root)
-    by_phase: dict[str, dict] = {}
-    by_skill: dict[str, dict] = {}
-    total_tokens = 0
-    for rec in records:
-        phase = rec.get("phase", "?")
-        skill = rec.get("skill_id", "?")
-        in_tok = rec.get("input_tokens") or 0
-        out_tok = rec.get("output_tokens") or 0
-        total_tokens += in_tok + out_tok
-        for bucket, key in ((by_phase, phase), (by_skill, skill)):
-            agg = bucket.setdefault(key, {"records": 0, "input_tokens": 0,
-                                          "output_tokens": 0, "input_bytes": 0,
-                                          "output_bytes": 0, "duration_ms": 0,
-                                          "cache_hits": 0})
-            agg["records"] += 1
-            agg["input_tokens"] += in_tok
-            agg["output_tokens"] += out_tok
-            agg["input_bytes"] += rec.get("input_bytes") or 0
-            agg["output_bytes"] += rec.get("output_bytes") or 0
-            agg["duration_ms"] += rec.get("duration_ms") or 0
-            if rec.get("cache_hit"):
-                agg["cache_hits"] += 1
-    summary = {
-        "schema_version": "usage-summary/v1",
-        "total_records": len(records),
-        "total_tokens": total_tokens,
-        "by_phase": [{"phase": k, **v} for k, v in sorted(by_phase.items())],
-        "by_skill": [{"skill_id": k, **v} for k, v in sorted(by_skill.items())],
-    }
-    manifest_path = run_store.manifest_path(run_root)
-    if manifest_path.exists():
+def usage_summary(run_root: Path) -> dict:
+    """查询只读原始回执，旧清单中缓存的合计可能把缺失值当作零。"""
+    try:
         manifest = run_store.load_manifest(run_root)
-        manifest["usage_summary"] = summary
-        # 2026-08-30 候选②·完整版：此处原为 write_text 直写（非原子，进程被杀会留
-        # 半截 JSON），现统一走 run_store 原子写。
-        run_store.write_manifest(run_root, manifest)
-    return summary
+        return usage.ledger_summary(run_store.read_usage(run_root), manifest)
+    except (run_store.RunStoreError, OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeErrorState(f"usage 账本读取失败：{exc}") from exc
 
 
 def record_usage(
@@ -649,20 +610,11 @@ def record_usage(
     output_tokens: int | None,
     input_bytes: int,
     output_bytes: int,
-    duration_ms: int,
+    duration_ms: int | None,
     cache_hit: bool = False,
+    cost_usd: str | None = None,
 ) -> dict:
     """记录一次 Agent 阶段的真实 usage，写入 evidence/usage.jsonl 并刷新 manifest 汇总。"""
-    if phase not in USAGE_PHASES:
-        raise RuntimeErrorState(f"phase 必须是 {sorted(USAGE_PHASES)} 之一，收到 {phase!r}", code=1)
-    for label, value in (("input_tokens", input_tokens), ("output_tokens", output_tokens),
-                         ("input_bytes", input_bytes), ("output_bytes", output_bytes),
-                         ("duration_ms", duration_ms)):
-        if value is not None and value < 0:
-            raise RuntimeErrorState(f"{label} 不能为负数（收到 {value}）", code=1)
-    if input_bytes is None or output_bytes is None:
-        raise RuntimeErrorState("input_bytes/output_bytes 必填（attempt 绑定必须存在）", code=1)
-
     state = load_state(run_root)
     run_id = state.get("run_id") or state.get("run", {}).get("run_id", "")
     receipt = {
@@ -677,19 +629,22 @@ def record_usage(
         "output_bytes": output_bytes,
         "duration_ms": duration_ms,
         "cache_hit": cache_hit,
+        "cost_usd": cost_usd,
         "recorded_at": iso(now()),
     }
-    path = run_store.usage_path(run_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for existing in _usage_records(run_root):
-        if existing.get("attempt_id") == attempt_id and existing.get("phase") == phase:
-            raise RuntimeErrorState(
-                f"重复 usage 记录：attempt_id={attempt_id} phase={phase} 已存在",
-                code=1,
-            )
-    run_store.append_usage(run_root, receipt)
-    event(run_root, "usage_recorded", phase=phase, skill_id=skill_id, attempt_id=attempt_id)
-    summary = _refresh_usage_summary(run_root)
+    # 持锁校验新旧回执后再追加，避免损坏已有账本或并发重复计量。
+    with runtime_lock(run_root):
+        try:
+            manifest = run_store.load_manifest(run_root)
+            records = run_store.read_usage(run_root)
+            receipt["cost_usd"] = usage.cost_usd(cost_usd)
+            summary = usage.ledger_summary(records, manifest, receipt)
+        except (run_store.RunStoreError, OSError, ValueError, KeyError, TypeError) as exc:
+            raise RuntimeErrorState(f"无法登记用量：{exc}") from exc
+        run_store.append_usage(run_root, receipt)
+        event(run_root, "usage_recorded", phase=phase, skill_id=skill_id, attempt_id=attempt_id)
+        manifest["usage_summary"] = summary
+        run_store.write_manifest(run_root, manifest)
     return {"status": "RECORDED", "receipt": receipt, "usage_summary": summary}
 
 

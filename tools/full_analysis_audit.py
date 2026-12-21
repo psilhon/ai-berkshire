@@ -21,13 +21,13 @@ import hashlib
 import json
 import subprocess
 import sys
-from urllib.parse import urlparse
 from pathlib import Path
 
 from full_analysis_snapshot import analysis_snapshot
 from financial_rigor import build_rigor_argv, REPLAYABLE_OPERATIONS
 
 import run_store
+from source_identity import source_identity
 
 
 PWL_CODES = {"tushare_unavailable", "web_bandwidth_degraded", "ephemeral_source"}
@@ -81,13 +81,11 @@ def _violation(code: str, skill_id: str, detail: str, *, correctable: bool = Tru
 
 
 def _source_identity(source: dict) -> str | None:
-    publisher = source.get("publisher")
-    if isinstance(publisher, str) and publisher.strip():
-        return publisher.strip().casefold()
+    publisher = source_identity(source.get("publisher"))
     url = source.get("url")
-    if isinstance(url, str):
-        return urlparse(url).netloc.casefold() or None
-    return None
+    if not publisher and isinstance(url, str) and url.strip().lower().startswith(("https://", "http://", "//")):
+        return source_identity(url)
+    return publisher
 
 
 def _eval_min_facts(skill_id, rule, ev, _context):

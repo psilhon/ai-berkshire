@@ -41,6 +41,33 @@
 - PE/ROE 等指标用 `tools/financial_rigor.py` 精确计算
 - 发布级报告先过 `tools/report_audit.py` 抽检
 
+## 报告抽检与用量统计
+
+发布前确定最终报告路径 `REPORT` 和新清单路径 `AUDIT`。独立研究的清单保存在 `local/` 内。全量运行只用本次 attempt 目录。以下示例由仓库根目录执行。
+
+```bash
+python3 tools/report_audit.py extract --report "$REPORT" --output "$AUDIT"
+# 仅填 items 中的 fetched_source、fetched_value、fetched_source2、fetched_value2
+python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT" --output-json
+```
+
+默认随机抽 15%，最少 3 点，最多 30 点。清单会保留种子、比例和报告摘要。核验时重建样本并逐项核对，行序可变。十进制金额可用字符串保留精度。旧版裸数组无法证明原抽检范围，请重新提取。`--results` 也接受完整清单对象。0 表示双源通过，1 表示打回，2 表示证据不足或输入错误。报告改动后重抽，补证时沿用原清单。摘要只检查文件一致性，不能防止重新生成清单。规范填写原始发布机构，同一数据的转载不计独立来源。
+
+平台提供真实回执时可按调用登记用量。下面的参数是示例占位符，`phase` 取 `work`、`summary` 或 `review`。同一 attempt 和阶段只登记一次。缺少输入或输出字节数时跳过登记，其余未知选项省略。
+
+```bash
+python3 scripts/full_analysis.py record-usage --run-root "$RUN_ROOT" \
+  --attempt-id "$ATTEMPT_ID" --phase work --skill-id "$SKILL_ID" \
+  --input-bytes "$IN_BYTES" --output-bytes "$OUT_BYTES" \
+  --input-tokens "$IN_TOKENS" --output-tokens "$OUT_TOKENS" \
+  --duration-ms "$DURATION_MS" --cost-usd "$COST_USD"
+python3 scripts/full_analysis.py usage --run-root "$RUN_ROOT"
+```
+
+`usage` 只读已登记的回执，按阶段和 Skill 汇总。时长是各次调用耗时之和，包括并行重叠。金额仅填平台实报美元费用。字段有缺口时对应合计为 `null`，`missing_records` 统计缺失字段的回执数，未登记的调用无法计入。`benchmark` 比较不同运行，按同一口径重算用量。回执重复、跨运行混入、损坏或少于原汇总条数时，`usage` 报错并拒绝继续登记，`benchmark` 在对应行标出 `error`，不影响研究稳定性判决。
+
+长期研究效果用 [研究复盘](docs/research-review.md) 跟踪。
+
 ## 报告目录与命名规范
 
 公司相关报告放 `local/reports/{公司名}/` 文件夹内；行业/漏斗/主题/组合/多公司报告放 `local/reports/` 根目录（下表"根目录"均指此处；旧 `reports/` 根目录已在 v1.0 全量迁移至 `local/reports/`）。

@@ -12,66 +12,46 @@ Requires Python >= 3.7.
 
 工作流程（三步）：
   Step 1 — 提取数据点，随机抽样15%：
-    python3 tools/report_audit.py extract --report local/reports/xxx.md
+    python3 tools/report_audit.py extract --report local/reports/xxx.md --output local/audit.json
 
-  Step 2 — Agent 对抽检清单中的每个数据点，从两个独立信源（macrotrends/
-            stockanalysis/aastocks/eastmoney）取数，填入 fetched_value 与
-            fetched_value2（缺第二来源会降级为 INSUFFICIENT）
+  Step 2 — 仅在清单 items 中填写两个独立发布方及其数值：
+            fetched_source、fetched_value、fetched_source2、fetched_value2。
 
   Step 3 — 输入核验结果，输出三态判决（退出码 0/2/1）：
-    python3 tools/report_audit.py verdict --results '[...]'
+    python3 tools/report_audit.py verdict --report local/reports/xxx.md --results-file local/audit.json
 
   一步完成（仅提取+打印抽检清单，不做网络验证）：
     python3 tools/report_audit.py extract --report local/reports/xxx.md --dry-run
 """
 
 import argparse
+import contextlib
+import hashlib
+import io
 import json
 import math
-import os
 import re
+import secrets
 import sys
-from decimal import Decimal, Context, ROUND_HALF_EVEN
+from decimal import Decimal, DecimalException, localcontext
+from pathlib import Path
 from random import Random
 
-_CTX = Context(prec=28, rounding=ROUND_HALF_EVEN)
+if __package__:
+    from .source_identity import source_identity
+else:
+    from source_identity import source_identity
 
 # ---------------------------------------------------------------------------
 # 数据点提取：从 Markdown 报告中识别财务数字
 # ---------------------------------------------------------------------------
 
-# 匹配模式：数字 + 单位，前面有上下文标签
-# 例：收入：1,239亿元、PE 18.8x、毛利率 56%、市值 ~$5,670亿
-_PATTERNS = [
-    # 百分比
-    (r'([\d,，\.]+)\s*%',                        '%',    'percent'),
-    # 亿元/亿美元/亿港元
-    (r'([\d,，\.]+)\s*亿(元|美元|港元|RMB|USD|HKD)?', '亿',    'hundred_million'),
-    # 倍数 PE/PB/PS
-    (r'([\d,，\.]+)\s*[xX倍]',                   'x',    'multiple'),
-    # 万亿
-    (r'([\d,，\.]+)\s*万亿',                      '万亿', 'trillion'),
-    # 美元绝对值（B/T）
-    (r'\$\s*([\d,，\.]+)\s*([BMT亿])',             '$',    'usd_abs'),
-    # 纯整数（如市值、收入、用户数等，出现在表格 | 里）
-    (r'\|\s*[~约]?\$?([\d,，\.]+)\s*\|',          '',     'table_num'),
-]
-
-_LABEL_RE = re.compile(
-    r'(?P<label>[^\|\n：:]{2,25})[：:\s]+[~约]?\$?(?P<num>[\d,，\.]+)\s*(?P<unit>亿[元美港]?元?|万亿|[xX倍]|%|[BMT])?'
-)
-
-_TABLE_ROW_RE = re.compile(
-    r'\|\s*(?P<label>[^|]{1,40})\s*\|\s*[~约]?\$?(?P<num>[\d,，\.]+)\s*(?P<unit>亿[元美港]?元?|万亿|[xX倍]|%|[BMT])?\s*\|'
-)
-
-
-def _clean_num(s: str) -> float:
-    """把带逗号、中文逗号的数字字符串转为 float。"""
+def _clean_num(s: str):
+    """把带逗号、中文逗号的数字字符串转为 Decimal。"""
     s = s.replace(',', '').replace('，', '').strip()
     try:
-        return float(s)
-    except ValueError:
+        return Decimal(s)
+    except DecimalException:
         return None
 
 
@@ -101,12 +81,6 @@ def _is_valid_label(label: str) -> bool:
     return True
 
 
-# 两列表格行：| 标签 | 数值 unit |（专为财务报告的 KV 表设计）
-_KV_TABLE_RE = re.compile(
-    r'^\|\s*(?P<label>[^|*\n]{2,40}?)\s*\|\s*[~约]?\$?(?P<num>[\d,，\.]+)\s*'
-    r'(?P<unit>亿[元美港]?元?|万亿|[xX倍]|%|[BMT亿])?\s*[\|（\(]'
-)
-
 # 带标签的 KV 行：标签：数值 单位
 _KV_LABEL_RE = re.compile(
     r'(?P<label>[\u4e00-\u9fa5A-Za-z][^\|\n：:*]{1,30})[：:]\s*[~约]?\$?'
@@ -129,6 +103,15 @@ def _is_year_context(num_str: str, text: str, end: int) -> bool:
     return bool(_BARE_YEAR_RE.fullmatch(cleaned)) and text[end:end + 1] == '年'
 
 
+def _table_cells(line):
+    # 只移除行边界的分隔符。空表头和空数据格都必须占据原来的列。
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|"):
+        line = line[:-1]
+    return [cell.strip().strip("*_~").strip() for cell in line.split("|")]
+
+
 def _parse_md_tables(lines: list) -> tuple:
     """解析 Markdown 中所有表格。
 
@@ -143,8 +126,7 @@ def _parse_md_tables(lines: list) -> tuple:
         line = lines[i].strip()
         # 检测表头行（含 | 且不是分隔行）
         if '|' in line and not re.match(r'^\|[\-\s\|:]+\|$', line):
-            headers_raw = [h.strip().strip('*_').strip() for h in line.split('|')]
-            headers_raw = [h for h in headers_raw if h]
+            headers_raw = _table_cells(line)
             # 下一行应是分隔行
             if i + 1 < len(lines) and re.match(r'^\|[\-\s\|:]+\|$', lines[i+1].strip()):
                 i += 2  # 跳过分隔行
@@ -153,8 +135,7 @@ def _parse_md_tables(lines: list) -> tuple:
                     dline = lines[i].strip()
                     if not dline or not dline.startswith('|'):
                         break
-                    cells = [c.strip().strip('*_~').strip() for c in dline.split('|')]
-                    cells = [c for c in cells if c != '']
+                    cells = _table_cells(dline)
                     if len(cells) < 2:
                         i += 1
                         continue
@@ -174,7 +155,7 @@ def _parse_md_tables(lines: list) -> tuple:
                         if m:
                             val = _clean_num(m.group(1))
                             unit = (m.group(2) or '').strip()
-                            if val and val != 0 and val < 1e15:
+                            if val and val.copy_abs() <= 10**15:
                                 results.append((row_label, col_header, val, unit, i + 1, dline, m.group(1)))
                         elif saw_year:
                             year_only_cells += 1
@@ -199,11 +180,10 @@ _TIME_HINT_RE = re.compile(r'年|FY|季度|日期|时间|期间')
 def extract_data_points(md_text: str):
     """从 Markdown 报告中提取所有可核验的财务数据点。
 
-    覆盖三类结构：
+    覆盖两类结构：
       1. 多列 Markdown 表格（最主要的来源）：(行标签 + 列标题) → 数值；
          年份作行标签时保留为期间上下文（如 "营收 · 2024"）
       2. 带冒号的 KV 行：标签：数值 单位
-      3. 加粗数字行：**数值** 单位
 
     过滤不可核验的噪声（数量计入 stats，不静默丢弃）：
       - 年份/期间数值（如 2025、2030）
@@ -222,7 +202,7 @@ def extract_data_points(md_text: str):
         label = re.sub(r'[\*_`]+', '', label).strip()
         if not _is_valid_label(label):
             return
-        if val is None or val == 0 or val > 1e15:
+        if not val or val.copy_abs() > 10**15:
             return
         # 过滤纯年份/季度
         if re.fullmatch(r'(20\d{2}|Q[1-4]|\d{4}\s*Q[1-4])', label.strip()):
@@ -234,7 +214,7 @@ def extract_data_points(md_text: str):
                 and _TIME_HINT_RE.search(label)):
             stats['filtered_year'] += 1
             return
-        key = f"{label}|{round(val,4)}|{unit}"
+        key = (label, val, unit)
         if key in seen:
             return
         seen.add(key)
@@ -261,8 +241,6 @@ def extract_data_points(md_text: str):
             masked.append('')
             continue
         masked.append('' if in_fence else line)
-
-    in_code = False
 
     # --- 1. 多列表格 ---
     table_rows, year_only_cells = _parse_md_tables(masked)
@@ -300,12 +278,9 @@ def extract_data_points(md_text: str):
         _add(label, val, unit, lineno, raw, num_str)
 
     # --- 2. KV 冒号行 ---
-    for lineno, line in enumerate(lines, start=1):
+    for lineno, line in enumerate(masked, start=1):
         stripped = line.strip()
-        if stripped.startswith('```'):
-            in_code = not in_code
-            continue
-        if in_code or stripped.startswith('> ') or re.match(r'^#{1,6}\s', stripped):
+        if stripped.startswith('> ') or re.match(r'^#{1,6}\s', stripped):
             continue
         if '|' in stripped:
             continue  # 表格已在上面处理
@@ -325,7 +300,7 @@ def extract_data_points(md_text: str):
 
 def sample_points(points: list, ratio: float = 0.15, seed: int = None) -> list:
     """随机抽取 ratio 比例的数据点，最少 3 个，最多 30 个。"""
-    n = max(3, min(30, math.ceil(len(points) * ratio)))
+    n = max(_MIN_SAMPLE, min(30, math.ceil(len(points) * Decimal(str(ratio)))))
     n = min(n, len(points))
     rng = Random(seed)
     sampled = rng.sample(points, n)
@@ -337,17 +312,39 @@ def sample_points(points: list, ratio: float = 0.15, seed: int = None) -> list:
 # 三态判决（准出/证据不足/打回）
 # ---------------------------------------------------------------------------
 
-_TOLERANCE = 0.01   # 1% 容差
+_TOLERANCE = Decimal("0.01")
+_MIN_SAMPLE = 3
 
 
-def _pct_diff(reported: float, fetched: float) -> float:
-    """相对偏差 (absolute)。"""
-    if reported == 0:
-        return 0.0 if fetched == 0 else float('inf')
-    return abs(reported - fetched) / abs(reported)
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
+        raise ValueError("需提供数值")
+    try:
+        d = Decimal(str(value))
+    except DecimalException as exc:
+        raise ValueError("无效十进制数") from exc
+    if not d.is_finite() or abs(d.adjusted()) > 1000:
+        raise ValueError("数值非有限或超出范围")
+    return d
 
 
-_MIN_SAMPLE = 3   # 已核验抽检点低于此数不足以支撑准出
+def _compare(reported, fetched):
+    """用报告值对应的上下限直接判定，避免先做除法导致边界舍入。"""
+    if not reported:
+        return (Decimal("Infinity"), False) if fetched else (Decimal(0), True)
+    with localcontext() as ctx:
+        ctx.prec = max(28, len(reported.as_tuple().digits) + 4)
+        delta = abs(reported) * _TOLERANCE
+        within = reported - delta <= fetched <= reported + delta
+        return abs(reported - fetched) / abs(reported), within
+
+
+def _percent(diff, within):
+    if diff is None:
+        return None
+    display = f"{diff * 100:.2f}"
+    # 刚超过门槛时不要让展示舍入把打回原因写成「1.00%」。
+    return ">1.00" if not within and display == "1.00" else display
 
 
 def render_verdict(results: list, report_name: str = "") -> dict:
@@ -389,77 +386,64 @@ def render_verdict(results: list, report_name: str = "") -> dict:
     warn_items = []
     single_items = []
     skipped_count = 0
+    seen = set()
+    reasons = []
 
     for item in results:
+        sample_id = item.get("id") if isinstance(item, dict) else None
+        if type(sample_id) is not int or sample_id <= 0:
+            reasons.append("缺少有效的正整数抽检 ID")
+            skipped_count += 1
+            continue
+        if sample_id in seen:
+            reasons.append(f"抽检 ID {sample_id} 重复")
+            skipped_count += 1
+            continue
+        seen.add(sample_id)
         label = item.get('label', '?')
-        reported = float(item.get('reported_value', 0))
         unit = item.get('unit', '')
         fetched = item.get('fetched_value')
         source = item.get('fetched_source', '?')
         fetched2 = item.get('fetched_value2')
         source2 = item.get('fetched_source2', '')
 
-        # --- 未填核验值：计入证据缺口，不再静默跳过 ---
-        if fetched is None:
+        try:
+            reported = _number(item.get("reported_value"))
+            fetched = _number(fetched)
+            diff1, pass1 = _compare(reported, fetched)
+            diff2 = pass2 = None
+            if fetched2 is not None:
+                fetched2 = _number(fetched2)
+                diff2, pass2 = _compare(reported, fetched2)
+        except ValueError as exc:
             skipped_count += 1
-            print(f'  ⬜ [{item["id"]:>2}] {label[:35]:35s} {reported:>12.2f} {unit}  →  [未提供核验值 → 证据缺口]')
+            reasons.append(f"抽检 ID {sample_id} 报告值或核验值缺失/无效：{exc}")
             continue
 
-        fetched = float(fetched)
-        diff1 = _pct_diff(reported, fetched)
-
-        diff2 = None
-        if fetched2 is not None:
-            fetched2 = float(fetched2)
-            diff2 = _pct_diff(reported, fetched2)
-
-        pass1 = diff1 <= _TOLERANCE
-        pass2 = (diff2 <= _TOLERANCE) if diff2 is not None else None
-
-        detail = f'{source}: {fetched:.2f} (偏差 {diff1*100:.2f}%)'
+        publishers = {source_identity(source), source_identity(source2)}
+        independent = len(publishers) == 2 and None not in publishers
+        pct1, pct2 = _percent(diff1, pass1), _percent(diff2, pass2)
+        detail = f"{source}: {fetched} (偏差 {pct1}%)"
         if diff2 is not None:
-            detail += f'  |  {source2}: {fetched2:.2f} (偏差 {diff2*100:.2f}%)'
-
-        def _fail_item():
-            fail_items.append({
-                'id': item['id'],
-                'label': label,
-                'reported': reported,
-                'unit': unit,
-                'fetched': fetched,
-                'source': source,
-                'fetched2': fetched2,
-                'source2': source2,
-                'diff1_pct': round(diff1 * 100, 2),
-                'diff2_pct': round(diff2 * 100, 2) if diff2 is not None else None,
-                'raw_text': item.get('raw_text', ''),
-                'line_number': item.get('line_number', 0),
-            })
-
-        if diff2 is None:
-            # 只有单一来源：即使通过也不满足双源标准；不符则直接打回
-            if pass1:
-                status = f'{YELLOW}⚠️ 单源{RESET}'
-                single_items.append({'id': item.get('id'), 'label': label})
-            else:
-                status = f'{RED}❌ 不通过{RESET}'
-                _fail_item()
-        elif pass1 and pass2:
-            status = f'{GREEN}✅ 通过{RESET}'
-        elif not pass1 and not pass2:
-            status = f'{RED}❌ 不通过{RESET}'
-            _fail_item()
+            detail += f"  |  {source2}: {fetched2} (偏差 {pct2}%)"
+        record = dict(id=sample_id, label=label, reported=str(reported), unit=unit,
+                      diff1_pct=pct1, diff2_pct=pct2)
+        if not pass1 and not pass2:
+            status = f"{RED}❌ 不通过{RESET}"
+            fail_items.append(dict(record, fetched=str(fetched), source=source,
+                                   fetched2=str(fetched2) if diff2 is not None else None,
+                                   source2=source2, raw_text=item.get("raw_text", ""),
+                                   line_number=item.get("line_number", 0)))
+        elif diff2 is not None and pass1 != pass2:
+            status = f"{YELLOW}⚠️ 冲突{RESET}"
+            warn_items.append(record)
+        elif diff2 is None or not independent:
+            status = f"{YELLOW}⚠️ 缺独立来源{RESET}"
+            single_items.append(record)
         else:
-            # 一个来源通过，一个不通过 → 冲突，需人工复核，不能视为通过
-            status = f'{YELLOW}⚠️ 冲突{RESET}'
-            warn_items.append({
-                'id': item['id'], 'label': label,
-                'reported': reported, 'unit': unit,
-                'diff1_pct': round(diff1 * 100, 2),
-                'diff2_pct': round(diff2 * 100, 2) if diff2 is not None else None,
-            })
+            status = f"{GREEN}✅ 通过{RESET}"
 
-        print(f'  {status} [{item["id"]:>2}] {label[:35]:35s}  报告: {reported:>12.2f} {unit}')
+        print(f'  {status} [{item["id"]:>2}] {label[:35]:35s}  报告: {str(reported):>12} {unit}')
         print(f'              {" " * 38}{detail}')
 
     print()
@@ -476,16 +460,15 @@ def render_verdict(results: list, report_name: str = "") -> dict:
     print()
 
     # --- 三态判决（fail-closed）---
-    reasons = []
     if fail_count == 0:
         if checked == 0:
             reasons.append('没有任何已核验的数据点')
         elif checked < _MIN_SAMPLE:
             reasons.append(f'已核验抽检点仅 {checked} 个（最低要求 {_MIN_SAMPLE} 个）')
         if skipped_count:
-            reasons.append(f'{skipped_count} 个抽检点未填核验值')
+            reasons.append(f'{skipped_count} 个抽检点缺失或无效')
         if single_count:
-            reasons.append(f'{single_count} 个数据点只有单一来源（标准要求两个独立信源）')
+            reasons.append(f'{single_count} 个数据点缺少两个独立信源（来源缺失或重复）')
         if warn_count:
             reasons.append(f'{warn_count} 个数据点两来源冲突（可能是 GAAP/Non-GAAP 或汇率口径差异），需人工复核')
 
@@ -538,127 +521,125 @@ def render_verdict(results: list, report_name: str = "") -> dict:
 # CLI Entry Point
 # ---------------------------------------------------------------------------
 
-def main():
-    parser = argparse.ArgumentParser(
-        description='Report Audit Tool — 研究报告数据抽检工具',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-工作流程：
+_SCHEMA = "report-audit/v1"
 
-  Step 1 — 提取数据点并随机抽样 15%，输出抽检清单：
-    python3 tools/report_audit.py extract --report local/reports/腾讯/腾讯-research-20260408.md
 
-  Step 2 — Agent 对清单中每个数据点，从可靠信源取数，
-            填入 fetched_value / fetched_source / fetched_value2 / fetched_source2
+def _sample(raw, ratio, seed):
+    ratio = _number(ratio)
+    if not 0 < ratio <= 1 or type(seed) is not int:
+        raise ValueError("抽样比例须在 (0, 1]，种子须为整数")
+    points, stats = extract_data_points(raw.decode("utf-8"))
+    rows = sample_points(points, ratio, seed)
+    sample = {
+        "schema": _SCHEMA, "report_sha256": hashlib.sha256(raw).hexdigest(),
+        "seed": seed, "ratio": str(ratio), "items": rows,
+    }
+    # 检测误改抽样参数（不同参数也可能抽中同一批点），不充当外部签名。
+    sample["sample_sha256"] = hashlib.sha256(
+        json.dumps(sample, sort_keys=True, default=str).encode()).hexdigest()
+    return sample, len(points), stats
 
-  Step 3 — 输入核验结果，输出三态判决（准出/证据不足/打回，退出码 0/2/1）：
-    python3 tools/report_audit.py verdict --results '[
-      {"id":1,"label":"营业收入","reported_value":7518,"unit":"亿","fetched_value":7518,"fetched_source":"macrotrends","fetched_value2":7500,"fetched_source2":"stockanalysis"},
-      ...
-    ]'
 
-  一步预览（只打印抽检清单，不核验）：
-    python3 tools/report_audit.py extract --report local/reports/xxx.md --dry-run
+def _verified_rows(raw, data):
+    """从报告原始字节重建抽样。只接受核验字段的补填，行序可变。"""
+    if not isinstance(data, dict) or data.get("schema") != _SCHEMA:
+        raise ValueError("需要 extract 的完整清单对象，旧版数组请重新抽检")
+    if data.get("report_sha256") != hashlib.sha256(raw).hexdigest():
+        raise ValueError("报告版本不一致，请对当前报告重新 extract")
+    sample, _, _ = _sample(raw, data.get("ratio"), data.get("seed"))
+    if data.get("sample_sha256") != sample["sample_sha256"]:
+        raise ValueError("抽样参数或原始清单不一致，请使用 extract 的原清单")
+    expected = {row["id"]: row for row in sample["items"]}
+    rows = data.get("items")
+    if not isinstance(rows, list):
+        raise ValueError("缺少抽检清单 items")
+    for row in rows:
+        key = row.get("id") if isinstance(row, dict) else None
+        if type(key) is not int or key not in expected:
+            raise ValueError(f"抽检 ID 无效、重复或不在原样本内：{key}")
+        for field, original in expected.pop(key).items():
+            actual = row.get(field)
+            if field == "reported_value":
+                actual = _number(actual)
+            if type(actual) is not type(original) or actual != original:
+                raise ValueError(f"抽检 ID {key} 的 {field} 与报告不一致")
+    if expected:
+        raise ValueError(f"缺少原抽检点：{sorted(expected)}")
+    return rows
 
-  指定抽样比例（默认0.15）：
-    python3 tools/report_audit.py extract --report local/reports/xxx.md --ratio 0.20
 
-  固定随机种子（复现同一批样本）：
-    python3 tools/report_audit.py extract --report local/reports/xxx.md --seed 42
-        """)
-
-    sub = parser.add_subparsers(dest='command')
-
-    # extract
-    ext = sub.add_parser('extract', help='从报告提取数据点并随机抽样')
-    ext.add_argument('--report', required=True, help='报告文件路径（Markdown）')
-    ext.add_argument('--ratio', type=float, default=0.15, help='抽样比例，默认 0.15')
-    ext.add_argument('--seed', type=int, default=None, help='随机种子（可选，用于复现）')
-    ext.add_argument('--dry-run', action='store_true', help='只打印，不输出 JSON')
-
-    # verdict
-    vrd = sub.add_parser('verdict', help='根据核验结果输出三态判决（准出/证据不足/打回）')
-    vrd.add_argument('--results', required=True, help='JSON 数组，含 fetched_value 等字段')
-    vrd.add_argument('--report', default='', help='报告名称（可选，用于显示）')
-    vrd.add_argument('--output-json', action='store_true', help='将判决结果以 JSON 输出到 stdout')
-
-    args = parser.parse_args()
-
-    if args.command == 'extract':
-        if not os.path.exists(args.report):
-            print(f'❌ 文件不存在: {args.report}', file=sys.stderr)
-            sys.exit(1)
-
-        with open(args.report, 'r', encoding='utf-8') as f:
-            text = f.read()
-
-        all_points, stats = extract_data_points(text)
-        sampled = sample_points(all_points, ratio=args.ratio, seed=args.seed)
-
-        print('=' * 70)
-        print(f'报告数据抽检清单')
-        print(f'文件：{args.report}')
-        print(f'总提取数据点：{len(all_points)}  |  抽样比例：{args.ratio:.0%}  |  抽检数量：{len(sampled)}')
-        n_filtered = stats['filtered_year'] + stats['filtered_qualitative'] + stats['filtered_column']
-        if n_filtered:
-            print(f'已过滤 {n_filtered} 个不可核验数据点（年份/期间 {stats["filtered_year"]} 个，'
-                  f'定性字段 {stats["filtered_qualitative"]} 个，增速/说明列 {stats["filtered_column"]} 个）')
-        print('覆盖范围说明：本工具主要提取表格与"标签：数值"行，正文散落数字覆盖有限；')
-        print('　　　　　　　提取数过少时抽检不代表全文，verdict 会按证据不足处理。')
-        if args.seed is not None:
-            print(f'随机种子：{args.seed}（可用于复现同一批样本）')
-        print('=' * 70)
-        print()
-        print(f'{"ID":>3}  {"行号":>5}  {"数据标签":<35}  {"报告值":>12}  {"单位"}')
-        print(f'{"─"*3}  {"─"*5}  {"─"*35}  {"─"*12}  {"─"*6}')
-        for p in sampled:
-            print(f'{p["id"]:>3}  {p["line_number"]:>5}  {p["label"][:35]:<35}  {p["reported_value"]:>12.2f}  {p["unit"]}')
-        print()
-        print('↑ 请对上述每个数据点，从以下信源取数，填入 fetched_value：')
-        print('  美股：macrotrends.net（主）+ stockanalysis.com（副）')
-        print('  港股：aastocks.com（主）+ macrotrends ADR（副）')
-        print('  A股： eastmoney.com（主）+ cninfo.com.cn（副）')
-        print()
-
-        if not args.dry_run:
-            # 输出可填写的 JSON 模板
-            template = []
-            for p in sampled:
-                template.append({
-                    'id': p['id'],
-                    'label': p['label'],
-                    'reported_value': p['reported_value'],
-                    'unit': p['unit'],
-                    'line_number': p['line_number'],
-                    'raw_text': p['raw_text'],
-                    'fetched_value': None,       # ← 填入主来源核验值
-                    'fetched_source': '',        # ← 填入主来源名称
-                    'fetched_value2': None,      # ← 填入副来源核验值（双源核验必填，缺失判证据不足）
-                    'fetched_source2': '',       # ← 填入副来源名称
-                })
-            print('抽检清单 JSON（填入 fetched_value 后，传给 verdict 命令）：')
-            print()
-            print(json.dumps(template, ensure_ascii=False, indent=2))
-
-    elif args.command == 'verdict':
-        try:
-            results = json.loads(args.results)
-        except json.JSONDecodeError as e:
-            print(f'❌ JSON 解析失败: {e}', file=sys.stderr)
-            sys.exit(1)
-
-        report_name = args.report or ''
-        outcome = render_verdict(results, report_name=report_name)
-
-        if args.output_json:
-            print(json.dumps(outcome, ensure_ascii=False, indent=2))
-
-        # 退出码：0 准出 / 1 打回 / 2 证据不足，方便脚本与 skill 判断
-        sys.exit({'PASS': 0, 'FAIL': 1, 'INSUFFICIENT': 2}[outcome['verdict']])
-
+def _extract(args):
+    raw = args.report.read_bytes()
+    seed = args.seed if args.seed is not None else secrets.randbits(52)
+    template, count, stats = _sample(raw, args.ratio, seed)
+    rows = template["items"]
+    print(f"报告数据抽检清单  {args.report}")
+    print(f"总提取数据点：{count}  |  抽样比例：{Decimal(template['ratio']):.0%}  "
+          f"|  抽检数量：{len(rows)}  |  随机种子：{seed}")
+    print(f"已过滤年份/期间 {stats['filtered_year']}，定性字段 {stats['filtered_qualitative']}，"
+          f"增速/说明列 {stats['filtered_column']}")
+    print("主要覆盖表格和「标签：数值」行，正文散落数字覆盖有限。")
+    for row in rows:
+        print(f"{row['id']:>3}  第 {row['line_number']} 行  {row['label']}  "
+              f"{row['reported_value']} {row['unit']}")
+        row.update(fetched_value=None, fetched_source="", fetched_value2=None, fetched_source2="")
+    if args.dry_run:
+        return
+    print("仅补填各项 fetched_value、fetched_source、fetched_value2、fetched_source2，使用两个独立发布方。")
+    text = json.dumps(template, ensure_ascii=False, indent=2, default=str)
+    if args.output:
+        with args.output.open("x", encoding="utf-8") as stream:
+            stream.write(text + "\n")
+        print(f"清单已写入 {args.output}")
     else:
-        parser.print_help()
+        print(text)
 
 
-if __name__ == '__main__':
-    main()
+def _verdict(args):
+    try:
+        text = args.results_file.read_text(encoding="utf-8") if args.results_file else args.results
+        data = json.loads(text, parse_float=Decimal)
+        rows = _verified_rows(args.report.read_bytes(), data)
+    except (OSError, ValueError, DecimalException) as exc:
+        outcome = {"verdict": "INSUFFICIENT", "insufficient_reasons": [str(exc)]}
+        if not args.output_json:
+            print(f"【证据不足】{exc}", file=sys.stderr)
+    else:
+        output = contextlib.redirect_stdout(io.StringIO()) if args.output_json else contextlib.nullcontext()
+        with output:
+            outcome = render_verdict(rows, str(args.report))
+        outcome.update({key: data[key] for key in ("report_sha256", "sample_sha256", "seed", "ratio")})
+    if args.output_json:
+        print(json.dumps(outcome, ensure_ascii=False, indent=2, default=str))
+    return {"PASS": 0, "FAIL": 1, "INSUFFICIENT": 2}[outcome["verdict"]]
+
+
+def main():
+    parser = argparse.ArgumentParser(description="报告数据抽检工具", epilog=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    ext = sub.add_parser("extract", help="提取并随机抽样")
+    ext.add_argument("--report", required=True, type=Path)
+    ext.add_argument("--ratio", default="0.15", help="抽样比例，默认 0.15")
+    ext.add_argument("--seed", type=int, help="指定随机种子")
+    output = ext.add_mutually_exclusive_group()
+    output.add_argument("--dry-run", action="store_true", help="只预览")
+    output.add_argument("--output", type=Path, help="新建待填 JSON 清单，不覆盖已有文件")
+    vrd = sub.add_parser("verdict", help="核对报告版本、原抽检清单和双源数据")
+    vrd.add_argument("--report", required=True, type=Path, help="原报告路径")
+    inputs = vrd.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--results", help="补填后的完整 JSON 对象")
+    inputs.add_argument("--results-file", type=Path, help="补填后的 JSON 文件路径")
+    vrd.add_argument("--output-json", action="store_true", help="仅输出判决 JSON")
+    args = parser.parse_args()
+    if args.command == "verdict":
+        return _verdict(args)
+    try:
+        _extract(args)
+    except (OSError, ValueError, DecimalException) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

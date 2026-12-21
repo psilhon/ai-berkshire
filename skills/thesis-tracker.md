@@ -79,6 +79,8 @@ review-cadence: per-release
 
 通常3-7个假设。太少说明思考不够深入，太多说明论文不够聚焦。
 
+如需量化复盘，按 `docs/research-review.md` 列出事前计划，冻结每项 ID、指标口径、目标期、预测值或区间和比较基准。在 A5 获得相应写入确认后保存原计划及观察模板到 `local/reviews/`。全量运行限定本次 run_root 内，不能越界写入。
+
 ### A3：红线清单（触发任何一条 = 必须重新评估）
 
 | # | 红线条件 | 严重程度 | 触发后动作 |
@@ -162,6 +164,8 @@ review-cadence: per-release
 | 2 | 核心业务连续2季下滑 | ❌ 未触发 | — |
 
 **任何一条红线触发 → 在报告中用醒目标注，给出明确的行动建议。**
+
+如有事前计划，按 `docs/research-review.md` 用实际披露日和双源证据填写观察项，执行 `tools/research_review.py` 并把有效样本数、缺口和待修正项列入 B6。按 B7 的用户授权保存本期记录。仅有事后回忆时做定性复盘，禁止回填事前预测。
 
 ### B5：估值更新
 
@@ -266,6 +270,7 @@ review-cadence: per-release
 
 | 依赖项 | 路径 | 用途 | 可达性 |
 |--------|------|------|--------|
+| research_review.py | `tools/research_review.py` | 可选量化复盘（见 `docs/research-review.md`） | ✅ |
 | financial_rigor.py | `tools/financial_rigor.py` | 估值校验 | ✅ |
 
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。

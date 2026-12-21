@@ -180,5 +180,10 @@ def read_usage(run_root: Path) -> list[dict]:
 def append_usage(run_root: Path, receipt: dict) -> None:
     path = Path(run_root) / USAGE_REL
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(receipt, ensure_ascii=False) + "\n")
+    # 接受最后一条完整 JSON 后缺少换行的历史文件，避免两条回执粘连。
+    with path.open("a+b") as handle:
+        if handle.tell():
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                handle.write(b"\n")
+        handle.write((json.dumps(receipt, ensure_ascii=False) + "\n").encode("utf-8"))

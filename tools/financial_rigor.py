@@ -29,6 +29,11 @@ import sys
 from decimal import Decimal, Context, ROUND_HALF_EVEN, ROUND_HALF_UP, InvalidOperation
 from pathlib import Path
 
+if __package__:
+    from .source_identity import source_identity
+else:
+    from source_identity import source_identity
+
 # ---------------------------------------------------------------------------
 # Exact Decimal Engine (no floating-point drift)
 # ---------------------------------------------------------------------------
@@ -250,6 +255,9 @@ def _cross_validate_core(field_name, source_values: dict, tolerance_pct):
             f"交叉验证至少需要 2 个独立来源, 收到 {len(source_values)} 个"
             f"（项目规则: 关键数据至少 2 个独立来源交叉验证）")
 
+    identities = {source_identity(k) for k in source_values}
+    if None in identities or len(identities) != len(source_values):
+        raise ValueError("来源名称缺失或存在重复发布方，请提供独立来源")
     values = {k: _require_finite(f"来源[{k}]", v) for k, v in source_values.items()}
     tol = _require_finite("容差", tolerance_pct)
 

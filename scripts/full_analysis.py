@@ -61,6 +61,7 @@ def parser() -> argparse.ArgumentParser:
                             "仅在人工确认目标版本无误后使用）")
     for name in ("status",):
         cmd = sub.add_parser(name, help=f"{name} 运行"); cmd.add_argument("--run-root", required=True)
+    sub.add_parser("usage", help="查看本次运行已登记的耗时、Token 和费用").add_argument("--run-root", required=True)
     cleanup = sub.add_parser("cleanup", help="只读清理预览")
     cleanup.add_argument("--run-root", required=True); cleanup.add_argument("--dry-run", action="store_true")
     doc = sub.add_parser("doctor", help="执行完整性体检（advisory，非阻断）")
@@ -101,6 +102,7 @@ def parser() -> argparse.ArgumentParser:
     usage.add_argument("--input-bytes", type=int, default=None)
     usage.add_argument("--output-bytes", type=int, default=None)
     usage.add_argument("--duration-ms", type=int, default=None)
+    usage.add_argument("--cost-usd", help="平台实报美元费用，未知时省略")
     usage.add_argument("--cache-hit", action="store_true")
     corr = sub.add_parser("submit-correction", help=argparse.SUPPRESS)
     corr.add_argument("--run-root", required=True); corr.add_argument("--registry", default=gate.DEFAULT_REGISTRY)
@@ -163,6 +165,9 @@ def main(argv=None) -> int:
             emit(report)
             return code
         root = Path(args.run_root)
+        if args.command == "usage":
+            emit(runtime.usage_summary(root))
+            return 0
         if args.command == "status": emit(runtime.load_state(root)); return 0
         if args.command == "cleanup":
             if not args.dry_run:
@@ -192,7 +197,7 @@ def main(argv=None) -> int:
                 root, phase=args.phase, attempt_id=args.attempt_id, skill_id=args.skill_id,
                 input_tokens=args.input_tokens, output_tokens=args.output_tokens,
                 input_bytes=args.input_bytes, output_bytes=args.output_bytes,
-                duration_ms=args.duration_ms, cache_hit=args.cache_hit))
+                duration_ms=args.duration_ms, cache_hit=args.cache_hit, cost_usd=args.cost_usd))
             return 0
         if args.command == "submit-result": emit(runtime.submit_result(root, Path(args.registry), Path(args.result))); return 0
         if args.command == "submit-correction": return correction.cmd_submit_correction(args)

@@ -174,6 +174,13 @@ class TestEventsAndUsage(unittest.TestCase):
     def test_read_events_missing_returns_empty(self):
         self.assertEqual(run_store.read_events(self.tmp), [])
 
+    def test_usage_append_after_missing_final_newline(self):
+        run_store.append_usage(self.tmp, {"attempt_id": "甲"})
+        path = run_store.usage_path(self.tmp)
+        path.write_bytes(path.read_bytes().rstrip())
+        run_store.append_usage(self.tmp, {"attempt_id": "乙"})
+        self.assertEqual(run_store.read_usage(self.tmp), [{"attempt_id": "甲"}, {"attempt_id": "乙"}])
+
     def test_usage_roundtrip(self):
         self.assertEqual(run_store.read_usage(self.tmp), [])
         receipt = {"schema_version": "usage-receipt/v1", "phase": "work", "skill_id": "s1"}

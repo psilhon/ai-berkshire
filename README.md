@@ -202,21 +202,29 @@ python3 scripts/full_analysis.py start \
 - [WorkBuddy](https://www.workbuddy.cn)——本仓库唯一支持的运行环境（`docs/adr/0004-single-target-workbuddy-pipeline.md`）
 - Python 3（`tools/`、`scripts/` 的运行依赖）
 
-### 2. 安装 Skills
+### 2. 安装与恢复 Skills
 
-`skills/*.md` 是权威源。WorkBuddy 从用户级 skill 目录 `~/.workbuddy/skills/<name>/SKILL.md` 发现它们，这些副本由仓库外的用户级同步器 `~/.workbuddy/berkshire-skill-sync/sync.py` 从权威源派生：
+从本 fork 克隆。已有检出可直接在仓库根目录执行检查。
 
 ```bash
-# 克隆仓库
-git clone https://github.com/xbtlin/ai-berkshire.git
+git clone https://github.com/psilhon/ai-berkshire.git
 cd ai-berkshire
+bash scripts/check.sh
+```
 
-# 生成/更新用户级副本；--check 只校验漂移（漂移则 exit 1）
+按 [ADR-0004](docs/adr/0004-single-target-workbuddy-pipeline.md)，用户级同步器保存在仓库外。新机器可从备份恢复 `~/.workbuddy/berkshire-skill-sync/`，将其中 `sync.py` 的 `REPO_ROOT` 设为当前 `pwd -P` 所示绝对路径。先查看目标，备份同名自定义 Skill，再生成并校验。
+
+```bash
+python3 ~/.workbuddy/berkshire-skill-sync/sync.py --list
 python3 ~/.workbuddy/berkshire-skill-sync/sync.py
 python3 ~/.workbuddy/berkshire-skill-sync/sync.py --check
 ```
 
-仓库内不提供安装脚本。编排 skill 的生产适配器镜像在 `workbuddy-skills/full-company-analysis-workbuddy/SKILL.md`，由 `python3 scripts/sync-workbuddy-skills.py` 从 `skills/full-company-analysis-workbuddy.md` 逐字节同步，`--check` 校验一致性。
+**无同步器时可手动恢复**。将需要的 `skills/<name>.md` 复制到 `~/.workbuddy/skills/<name>/SKILL.md`，目录名使用源文件头部的 `name`。编排 Skill 必须逐字复制，其余副本保留头部 `name` 和 `description`，将正文的 `$ARGUMENTS` 替换为「用户在本次对话中提出的标的/主题/请求」，在正文开头注明实际仓库根目录、运行工具前切换到该目录、按同名 Skill 解释斜杠引用。手动副本需自行跟进源文件变更。可让 WorkBuddy 只列出可用的研究 Skill，检查发现结果。
+
+仓库内的 `python3 scripts/sync-workbuddy-skills.py --check` 只检查编排镜像。迁移时单独备份和恢复私有的 `local/`，克隆不会带回报告与复盘记录。
+
+快速参考：[发布前抽检与用量统计](SKILLS-GUIDE.md#报告抽检与用量统计) · [事后复盘](docs/research-review.md)
 
 ### 3. 使用
 

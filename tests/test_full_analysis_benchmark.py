@@ -191,6 +191,35 @@ class OutputTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_same_run_cannot_prove_stability(self):
+        root = _make_run(self.base / "one", "same",
+                         facts=[{"fact_id": "f", "value": "1", "source_ids": ["s"]}])
+        report, code = bench.compare([root, root])
+        self.assertEqual(code, 2)
+        self.assertEqual(report["overall_verdict"], "INCOMPARABLE")
+
+    def test_usage_from_receipts_overrides_stale_cache_without_rewriting(self):
+        facts = [{"fact_id": "f", "value": "1", "source_ids": ["s"]}]
+        roots = [_make_run(self.base / key, key, facts=facts) for key in ("a", "b")]
+        path = roots[0] / "evidence/00-analysis-manifest.json"
+        data = json.loads(path.read_bytes())
+        data["usage_summary"] = {"total_tokens": 0, "total_records": 1}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        before = path.read_bytes()
+        receipt = {"run_id": "a", "attempt_id": "first", "skill_id": "financial-data",
+                   "phase": "work", "input_bytes": 20, "output_bytes": 10,
+                   "duration_ms": 85, "input_tokens": None, "output_tokens": None}
+        (path.parent / "usage.jsonl").write_text(json.dumps(receipt), encoding="utf-8")
+        (roots[1] / "evidence/usage.jsonl").write_text("{", encoding="utf-8")
+        report, code = bench.compare(roots)
+        self.assertEqual(code, 0, "用量错误不参与质量裁决")
+        a, b = report["metrics"]["usage"]["per_run"]
+        self.assertIsNone(a["total_tokens"])
+        self.assertEqual(a["missing_records"]["input_tokens"], 1)
+        self.assertEqual(a["total_duration_ms"], 85)
+        self.assertIn("error", b)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_report_written_to_output_dir(self):
         r1 = _make_run(self.base / "run1", "r1", facts=[{"fact_id": "f.1", "value": "1", "source_ids": ["s"]}])
         r2 = _make_run(self.base / "run2", "r2", facts=[{"fact_id": "f.1", "value": "1", "source_ids": ["s"]}])
