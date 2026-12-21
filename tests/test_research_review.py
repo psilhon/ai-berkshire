@@ -196,12 +196,16 @@ class RegisteredPlanTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         tool = root / "tools/research_review.py"
         guide = (root / "docs/research-review.md").read_text(encoding="utf-8")
-        plan, observation = [block.split("```")[0] for block in guide.split("```json")[1:]]
+        def example(section):
+            return guide.split("## " + section + "\n", 1)[1].split("```json", 1)[1].split("```", 1)[0]
+
+        plan, observation = example("登记事前计划"), example("到期复核")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "plan.json"
             path.write_text(plan, encoding="utf-8")
             args = [sys.executable, tool, "--plan", path]
             check = json.loads(subprocess.check_output([*args, "--check-plan"]))
+            self.assertEqual(check["mode"], "prospective")
             self.assertEqual(check["confirmed"], ["A1"])
             self.assertEqual(check["watch_only"], ["A2"])
             data = json.loads(subprocess.check_output([*args, "--template"]))

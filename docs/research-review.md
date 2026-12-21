@@ -9,6 +9,9 @@
 ```json
 {
   "schema": "research-plan/v2",
+  "company": "DEMO-A",
+  "mode": "prospective",
+  "registered_on": "2025-07-15",
   "as_of": "2025-07-15",
   "items": [
     {
@@ -106,3 +109,38 @@ python3 tools/research_review.py --plan local/reviews/demo-plan.json \
 | 相对基准表现怎样 | `relative_return` 的 `actual` 和 `benchmark_pct` 填同周期、同币种和同分红口径的百分数，3.1 表示 3.1%。差值单位为百分点，均值为逐项等权，不能当作账户收益。 |
 
 复盘时列出最重要的误判、当时可获得的反证，以及下次准备如何调整研究方法。仅供学习研究。
+
+## 跨公司、跨季度复盘
+
+把要比较的计划和观察文件列入本地清单。工具只读取列出的原始文件，按同一截止日重新计分。不要拼接以前导出的结果，也不要把不同季度的百分比直接取平均。
+
+**事前登记。** 新建计划时，在顶层填写稳定的 `company` 代码、`"mode": "prospective"` 和实际登记日期 `registered_on`。登记日应在 `as_of` 当天或之后，早于最早的 `due`，且不能晚于汇总截止日。用 `--check-plan` 检查，再生成观察模板。计划摘要绑定这些字段，但无法证明登记时间。保留原件及实际登记凭证。
+
+**历史回溯。** 从旧论文转录时，另存计划，写入 `"mode": "retrospective"`、转录日期 `transcribed_on`、原文位置和口径解释。带转录标记的计划不能归入事前组。没有 `mode` 的计划单列为 `unclassified`，不按文件日期推断来源。不要为了分组重写原计划。
+
+以下是 `local/reviews/manifest.json` 的格式示例。路径相对于清单所在目录。每份计划列一次，每条观察的 ID 与计划一致。
+
+```json
+[
+  {
+    "company": "DEMO-A", "series": "product_gross_margin",
+    "plan": "a-plan.json", "observations": "a-obs.json"
+  },
+  {
+    "company": "DEMO-B", "series": "product_gross_margin",
+    "plan": "b-plan.json", "observations": "b-obs.json",
+    "legacy_period": "quarter", "legacy_comparison": "level"
+  }
+]
+```
+
+```bash
+python3 tools/research_summary.py --manifest local/reviews/manifest.json \
+  --as-of 2025-11-30 --output local/reviews/summary.json
+```
+
+- `series` 表示口径可比的一组指标。若一份计划包含多组指标，在每个计划项中填写各自的 `series`，优先于清单。使用者需核对单位、币种、分部范围、观察期限和基准，分开标注不可比项目。
+- `panels` 按来源、指标组、期间类型和比较方式分开。单季与累计、同比与环比各自统计。新版从计划读取期间和比较方式。旧版可在清单中人工标注 `legacy_period` 和 `legacy_comparison`，缺省为 `unknown`。各组的 `legacy_items` 提醒有多少项未经过新版口径校验。
+- `by_quarter` 按观察期末所在的自然季度分组，和披露日无关。`by_company` 按公司分组。`overall` 逐项等权合并，每个指标有自己的有效分母。例如一季度达标 1/1，二季度达标 1/3，合计 2/4。缺证、未到期和口径冲突仍列入 `counts`。
+- `matched` 列出在每个已有可计分结果的季度中都有可计分项的公司，再按季重算。只有一个季度有结果时返回 `null`，没有共同公司时 `companies` 为空。交集可以帮助判断公司构成变化的影响。仍需检查各期的门槛、样本量和缺失情况。
+- `items` 保留每条记录的计划摘要、ID、状态和对各指标的贡献。重复计划、同公司同到期日重复 ID、公司代码冲突或观察文件与计划不符都会终止汇总。同一事实使用不同 ID 登记时仍需人工排重。`--output` 只新建文件。

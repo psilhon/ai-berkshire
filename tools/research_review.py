@@ -129,6 +129,21 @@ def plan_template(raw):
     return plan, {"plan_sha256": hashlib.sha256(raw).hexdigest(), "items": blanks}
 
 
+def plan_mode(plan):
+    mode = plan.get("mode", "unclassified")
+    if mode == "prospective":
+        if plan.get("schema") != SCHEMA or "transcribed_on" in plan:
+            raise ValueError("事前登记须使用新版计划，且不得有事后转录标记")
+        if not plan.get("registered_on"):
+            raise ValueError("事前登记缺少 registered_on")
+        registered = day(plan["registered_on"])
+        if not day(plan["as_of"]) <= registered < min(day(r["due"]) for r in plan["items"]):
+            raise ValueError("登记日期须在计划日及之后，且早于首个到期日")
+    elif mode not in ("retrospective", "unclassified"):
+        raise ValueError(f"无法识别样本来源 {mode}")
+    return mode
+
+
 def _score(row, obs, metrics):
     kind, actual = row["kind"], obs["actual"]
     if kind == "risk":
@@ -160,14 +175,14 @@ def review(raw, observations, cutoff):
     return _review(*plan_template(raw), observations, cutoff)
 
 
-def _review(plan, template, observations, cutoff):
+def review_items(plan, template, observations, cutoff):
     registered = plan.get("schema") == SCHEMA
     observed = index(observations)
     if observations.get("plan_sha256") != template["plan_sha256"]:
         raise ValueError("计划版本不匹配，请使用当时的原始计划")
     if day(plan["as_of"]) > cutoff or observed.keys() - index(plan).keys():
         raise ValueError("计划晚于截止日或存在未登记的观察项")
-    metrics = defaultdict(list)
+    contributions = {}
     details = []
     awaiting_revision = []
     for row in plan["items"]:
@@ -209,6 +224,7 @@ def _review(plan, template, observations, cutoff):
         if not isinstance(sources, list) or len({source_identity(s) for s in sources} - {None}) < 2:
             detail["status"] = "insufficient_sources"
             continue
+        metrics = contributions[key] = defaultdict(list)
         detail.update(status="reviewed", **_score(row, obs, metrics))
         if type(obs.get("requires_revision", False)) is not bool:
             raise ValueError(f"{key} requires_revision 须为布尔值")
@@ -221,12 +237,28 @@ def _review(plan, template, observations, cutoff):
             else:
                 metrics["revision_days"].append((revised - when).days)
 
+    return details, contributions, awaiting_revision
+
+
+def summarize_metrics(contributions):
+    """按样本合并每个指标自己的分母，避免平均各组的均值。"""
+    metrics = defaultdict(list)
+    for sample in contributions:
+        for name, values in sample.items():
+            metrics[name].extend(values)
     summary = {}
     for name in ("forecast_mape_pct", "assumption_hit_pct", "risk_precision_pct",
                  "risk_recall_pct", "valuation_coverage_pct", "revision_days", "excess_pp"):
         values = metrics[name]
         summary[name] = {"n": len(values), "mean": str(sum(values, Decimal(0)) / len(values))
                          if values else None}
+    return summary
+
+
+def _review(plan, template, observations, cutoff):
+    details, contributions, awaiting_revision = review_items(plan, template, observations, cutoff)
+    summary = summarize_metrics(contributions.values())
+    registered = plan.get("schema") == SCHEMA
     statuses = ("pending", "missing", "insufficient_sources", "reviewed")
     if registered:
         statuses += ("watch_only", "unavailable", "basis_mismatch")
@@ -255,6 +287,8 @@ def main():
             if plan.get("schema") != SCHEMA:
                 parser.error(f"新计划登记需要 schema={SCHEMA}，旧计划仍可原样复盘")
             result = {"schema": SCHEMA, "plan_sha256": template["plan_sha256"]}
+            if "mode" in plan:
+                result["mode"] = plan_mode(plan)
             for status in ("confirmed", "watch_only"):
                 result[status] = [r["id"] for r in plan["items"] if r["availability"] == status]
         elif args.template:
