@@ -123,22 +123,27 @@ python3 scripts/full_analysis.py shared --run-root "$RUN_ROOT" --metrics
 
 ## 登记、到期管理与看板
 
-先按[复盘指南](research-review.md)准备计划、观察模板和清单。清单由使用者明确列出要比较的文件，路径相对于清单本身。以下命令假定已经将它保存为 `local/reviews/manifest.json`。已有其他批次时，直接使用该批次的路径。
+在 WorkBuddy 说“查看本季度研究表现和到期待办”“登记已确认的假设”或“生成质量看板”。工具会查找本地各批次清单，分别复算。确认后自动保存计划版本、生成观察模板，更新主清单、看板与研究首页。历史批次保持原样。文件规范和高级用法见[复盘指南](research-review.md)。
 
 ```bash
-M=local/reviews/manifest.json
-DAY=$(date +%F)
-python3 tools/research_summary.py --manifest "$M" --as-of "$DAY" --agenda
-python3 tools/research_summary.py --manifest "$M" --as-of "$DAY"
-python3 tools/research_dashboard.py --manifest "$M" --as-of "$DAY" \
-  --output "local/reviews/dashboard-$DAY.html"
+python3 scripts/review.py status
+python3 scripts/review.py due
+python3 scripts/review.py dashboard
+python3 scripts/review.py register
 ```
 
-- **登记**。获得授权后另存正式计划，核对单位、范围、阈值、截止时间和证据。运行 `research_review.py --check-plan` 和 `--template`，保存原件和空模板。事前登记必须早于首个到期日。回溯转录与来源未注明的计划分别统计。
+- 默认查看全部批次。加 `--batch .` 仅看主清单，其他批次填相对 `local/reviews/` 的目录名。加 `--as-of YYYY-MM-DD` 指定统计截止日。各批次可能重叠，不能直接合计。
+- `register` 列出可选草稿。`register --draft "$DRAFT"` 或 `register --plan "$PLAN"` 先预览，确认后追加 `--confirm`。正式登记使用当天日期，禁止倒填。回溯材料显式加 `--retrospective`。新版计划须包含公司代码和每项或共用的 `series`。
+- 实际值按模板另存更新文件，保留 `plan_sha256` 和待更新条目。运行 `observe --file "$UPDATE"` 预览，再追加 `--confirm` 保存新版本。未提供的条目沿用原值。不要直接编辑受管理的计划、观察文件或主清单。归因由研究者确认后用 `dashboard --batch . --findings "$NOTES"` 核验。
+
 - **到期**。`revise` 表示待修正，`verify` 表示缺证或口径不一致，`collect` 表示观察期已结束但结果尚未录全，`wait` 表示未到期。日期按观察期末计算，可能早于公告日期。命令按需运行，不会自动定时提醒或抓取财报。
 - **核验**。把实际值、首次获知日期、实际口径和两个独立发布方写入观察文件。使用原始计划核验。保留缺口，避免用事后结果重写门槛。
 - **看板**。浏览器直接打开生成的 HTML，可搜索公司、筛出区间外项目、展开人工归因。按来源及指标分别查看假设达标率、预测误差、估值覆盖率、风险预警命中率、召回率、修正用时和相对基准表现。横线代表无有效样本。页面是生成时的快照。
-- **归因**。可先加 `--json` 将结果输出到新的 JSON 文件。研究者填写归因依据、置信度和改进措施，再加 `--findings 路径` 生成带归因的看板。工具不自动判定因果。输出文件只新建，重复运行请换文件名。
+### 增量更新
+
+在 WorkBuddy 说“更新腾讯研究”。按需核对上次研究之后的公告、财报和重大事件，仅重算发生变化的判断与估值。默认不触发深度重研。变化记录与正式观察分开保存。
+
+维护时可先用 `python3 scripts/review.py track --company "$CODE"` 查看基线，再加 `--changes "$CHANGES"` 生成一份独立的变化报告。变化文件使用同一 `company`、`run_id`，附 `as_of` 及 `items`。每项提供新值 `value`、来源 `source` 和判断影响 `impact`。数值还要指定基线 `fact_id`、新期间 `period` 以及相同的 `currency`、`unit`、`scope`。文字判断用原总结中的逐字摘录 `excerpt`。原始证据缺失或口径变化时先说明，不能直接比较。
 
 ## 研究首页
 

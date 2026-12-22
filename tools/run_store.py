@@ -28,13 +28,17 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from run_layout import (  # noqa: F401  (LOCK_REL 经此 re-export，单一真源仍在 run_layout)
-    EVENTS_REL,
-    LOCK_REL,
-    MANIFEST_REL,
-    RUNTIME_STATE_REL,
-    USAGE_REL,
-)
+if __package__:
+    from . import run_layout as layout
+else:
+    import run_layout as layout
+
+# 保留现有调用者使用的路径常量。
+EVENTS_REL = layout.EVENTS_REL
+LOCK_REL = layout.LOCK_REL
+MANIFEST_REL = layout.MANIFEST_REL
+RUNTIME_STATE_REL = layout.RUNTIME_STATE_REL
+USAGE_REL = layout.USAGE_REL
 
 STATE_VERSION = "runtime-state/v1"
 TZ_SHANGHAI = timezone(timedelta(hours=8))

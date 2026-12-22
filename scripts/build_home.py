@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_company_index as company
 import research_dashboard as dashboard
 import research_summary
+import research_registry as registry
 from build_report_index import _LOCAL_ONLY_NAMES
 from full_analysis_status import progress, progress_label
 from run_layout import MANIFEST_REL
@@ -118,16 +119,12 @@ def independent(base):
 
 def reviews(base, cutoff, warnings):
     folder = base / "reviews"
-    for path in sorted(folder.rglob("manifest.json")):
+    for path in registry.manifests(folder):
         if not inside(base, path):
             continue
         batch = str(path.parent.relative_to(folder)) if path.parent != folder else "主清单"
         try:
-            entries = json.loads(path.read_bytes())
-            for row in entries:
-                for key in ("plan", "observations"):
-                    if not inside(folder, path.parent / row[key]):
-                        raise ValueError("引用缺失或超出复盘目录")
+            registry.entries(path, folder)
             data = research_summary.summarize(path, cutoff)
             agenda = research_summary.summarize(path, cutoff, agenda=True)
         except (ValueError, OSError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:

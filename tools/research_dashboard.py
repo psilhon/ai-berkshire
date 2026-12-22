@@ -151,8 +151,7 @@ def render_panel(panel):
     return "".join(lines) + '</tbody></table></div></article>'
 
 
-def render(data):
-    template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
+def _panels(data):
     parts = []
     for mode in ("retrospective", "prospective", "unclassified"):
         panels = [p for p in data["panels"] if p["mode"] == mode]
@@ -170,7 +169,21 @@ def render(data):
             parts.append(f'<p>人工归因　{badges}</p>')
         parts.extend(render_panel(p) for p in sorted(panels, key=lambda p: -len(p["items"])))
         parts.append('</section>')
-    return template.replace("{{date}}", h(data["as_of"])).replace("{{panels}}", "".join(parts))
+    return "".join(parts)
+
+
+def render_batches(batches, cutoff):
+    template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
+    parts = []
+    for name, data in batches:
+        if name:
+            parts.append(f'<h2>批次 · {h(name)}</h2>')
+        parts.append(_panels(data))
+    return template.replace("{{date}}", h(cutoff)).replace("{{panels}}", "".join(parts))
+
+
+def render(data):
+    return render_batches([("", data)], data["as_of"])
 
 
 def main():
