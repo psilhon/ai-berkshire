@@ -1428,6 +1428,11 @@ def _rebuild_company_index(root: Path) -> bool:
         company_base = _company_base_from_run_root(root)
 
         result = build_company_index.rebuild_index(company_base)
+        if company_base.name == "Company" and company_base.parent.name == "local":
+            import build_home
+            home = build_home.rebuild(company_base.parent)
+            for warning in home["warnings"]:
+                print(f"[home] {warning}", file=sys.stderr)
         for warning in result["warnings"]:
             print(f"[index-gen] ⚠  manifest 读取失败: {warning}", file=sys.stderr)
         print(

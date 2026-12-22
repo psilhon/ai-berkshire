@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- AI Berkshire local research home -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研究中心 · AI Berkshire</title>
+<style>
+:root{--pine:#144e43;--ink:#172d29;--paper:#f7f6f0;--line:#d9ddd5;--muted:#54655f}
+*{box-sizing:border-box}body{margin:0;font:15px/1.65 system-ui,"PingFang SC",sans-serif;background:var(--paper);color:var(--ink)}
+main,header>div{width:min(1180px,92%);margin:auto}header{background:var(--pine);color:#fff}
+header>div{padding:28px 0 35px}.top,nav,.line,.links,.query,.hero{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top,.hero{justify-content:space-between}.top{padding-bottom:16px;border-bottom:1px solid #ffffff45;font-size:13px;letter-spacing:.14em}
+h1{font:500 clamp(34px,5vw,54px)/1.15 "Songti SC",serif;margin:24px 0 8px}header p{margin:0;color:#e1ebe5}
+button,a,input,select{font:inherit;color:inherit}button,a{cursor:pointer}button{border:0;background:none;padding:0}
+a{color:var(--pine);text-underline-offset:4px}header a{color:#fff;margin-left:12px}
+#due{color:#fff4d9;font-size:16px;padding:9px 16px;border:1px solid #fff7db66;border-radius:7px}
+#due b{font:32px/1.1 Georgia,serif;margin-right:10px;vertical-align:middle}
+nav{padding:18px 0;gap:8px}nav button{padding:7px 14px;border-radius:6px}nav b{font-size:12px;margin-left:5px}
+nav button[aria-pressed=true]{background:var(--pine);color:white}
+.query{padding:16px;background:#fff;border:1px solid var(--line);border-radius:10px}
+input,select{border:1px solid var(--line);padding:7px 10px;background:white;border-radius:6px;min-width:0}
+#q{flex:1;min-width:175px}#reset,details button{color:var(--pine);text-decoration:underline;text-underline-offset:4px}
+#count,footer,.line{color:var(--muted);font-size:13px}#count{margin:16px 1px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(335px,100%),1fr));gap:14px;align-items:start}
+article{padding:19px 21px;border-radius:9px;background:white;border:1px solid var(--line);overflow-wrap:anywhere}
+.line{gap:8px}.line b{margin-left:auto;font-weight:500;color:var(--pine);background:#eaf3eb;padding:2px 7px;border-radius:4px}
+[data-status*="待核"] b,[data-status*="未通过"] b,[data-kind="待办"] b{background:#fff1d9;color:#824419}
+h3{font-weight:600;font-size:18px;line-height:1.45;margin:15px 0 8px}article p{margin:0 0 14px;color:#40544f}
+details{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}summary{cursor:pointer}
+details a{display:inline-block;font-size:14px;margin:8px 12px 7px 0}footer{margin:32px 0 48px}aside{color:#83441c}
+@media(max-width:650px){.query>*{width:100%}nav button{padding:6px 9px}.query label{display:flex;justify-content:space-between}.hero{gap:22px}}
+</style></head>
+<body>
+<header><div>
+<div class="top"><strong>AI BERKSHIRE</strong><div>{{links}}</div></div>
+<div class="hero"><div><h1>个人研究中心</h1><p>本地快照 · {{date}}　按公司、主题或证券代码查阅</p></div>
+<button id="due"><b>{{due}}</b>项到期待办　↗</button></div></div></header>
+<main>
+<nav aria-label="研究分类">{{counts}}</nav>
+<div class="query" role="search">
+<input type="search" id="q" aria-label="搜索" placeholder="公司、代码、主题或关键词">
+<select id="status" aria-label="状态"><option value="">全部状态</option></select>
+<label>从 <input id="from" type="date"></label><label>至 <input id="to" type="date"></label>
+<button id="reset">重置</button></div>
+<aside>{{warnings}}</aside>
+<div id="count" aria-live="polite"></div>
+<section>{{rows}}</section>
+<footer>待办按到期日排序。各复盘批次分别展示，可能包含相同样本。独立报告缺少截止日时使用文件名日期或修改日期。仅供学习研究。</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const cards = Array.from(document.querySelectorAll("article"));
+const tabs = Array.from(document.querySelectorAll("[data-tab]"));
+let kind="全部",dueOnly=false;
+const states=[...new Set(cards.map(c=>c.dataset.status))].sort();
+for(const state of states) $("status").append(new Option(state,state));
+function filter(){
+  const words=$("q").value.toLowerCase().trim().split(/\s+/);
+  let n=0;
+  for(const c of cards){
+    const d=c.dataset, text=(c.textContent+" "+d.key).toLowerCase();
+    c.hidden=!(kind==="全部"||kind===d.kind)||!words.every(word=>text.includes(word))||
+      ($("status").value!==""&&$("status").value!==d.status)||
+      ($("from").value!==""&&d.date<$("from").value)||
+      ($("to").value!==""&&(!d.date||d.date>$("to").value))||(dueOnly&&d.status==="未到期");
+    if(!c.hidden)n++;
+  }
+  tabs.forEach(t=>t.setAttribute("aria-pressed",String(t.dataset.tab===kind)));
+  $("count").textContent=n?(dueOnly?"到期待办":"当前结果")+" · "+n+" 条":"没有匹配的记录，试试调整筛选条件。";
+}
+function show(name,query="",only=false){
+  kind=name;dueOnly=only;
+  for(const id of ["status","from","to"])$(id).value="";
+  $("q").value=query;filter();
+}
+tabs.forEach(t=>t.onclick=()=>show(t.dataset.tab));
+$("due").onclick=()=>show("待办","",true);
+$("reset").onclick=()=>show("全部");
+document.querySelectorAll("[data-company]").forEach(b=>b.onclick=()=>{
+  show("全部",b.dataset.company);$("q").scrollIntoView({block:"center"});
+});
+document.querySelectorAll("input,select").forEach(el=>el.oninput=()=>{dueOnly=false;filter()});
+filter();
+</script>
+</body></html>
