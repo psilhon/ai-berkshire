@@ -187,6 +187,7 @@ class FullAnalysisE2ETests(unittest.TestCase):
                            "--run-root", self.run_root)
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         manifest = json.loads((self.run_root / "evidence/00-analysis-manifest.json").read_text())
+        self.assertEqual(manifest["run"]["platform"], "local")
         run_id = manifest["run"]["run_id"]
         registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
         by_id = {item["skill_id"]: item for item in registry["skills"]}

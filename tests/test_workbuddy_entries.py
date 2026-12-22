@@ -24,7 +24,7 @@ class EntryTests(unittest.TestCase):
     def test_research_scopes_and_legacy_entry(self):
         text = (ROOT / "skills/research.md").read_text()
         for token in ("快速", "标准（默认）", "深度", "多公司对比",
-                      "skills/investment-research.md", "skills/full-company-analysis-workbuddy.md"):
+                      "skills/investment-research.md", "skills/company-analysis.md"):
             self.assertIn(token, text)
 
     def test_standalone_html_preserves_source_and_refuses_overwrite(self):

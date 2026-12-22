@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""全量分析公共 CLI：薄适配层，实际调度由 WorkBuddy Runtime 完成。"""
+"""全量分析公共 CLI。由研究者或外部执行端领取并提交任务。"""
 
 from __future__ import annotations
 
@@ -46,9 +46,11 @@ class PublicParser(argparse.ArgumentParser):
 
 
 def parser() -> argparse.ArgumentParser:
-    p = PublicParser(description="WorkBuddy 全量公司分析 Runtime")
+    p = PublicParser(description="单公司全量分析与验收")
     sub = p.add_subparsers(dest="command", required=True)
     start = sub.add_parser("start", help="启动单公司运行")
+    start.add_argument("--platform", choices=gate.PLATFORMS, default="local",
+                       help="记录执行来源，默认 local。此选项不会启动外部应用")
     start.add_argument("--registry", default=gate.DEFAULT_REGISTRY)
     start.add_argument("--repo-root", default=Path.cwd())
     start.add_argument("--company", required=True)
@@ -155,7 +157,6 @@ def main(argv=None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "start":
-            args.platform = "workbuddy"
             root = Path(args.run_root) if args.run_root else gate.build_run_root(Path(args.repo_root), args.code, args.company)
             args.run_root = str(root)
             gate.cmd_init(args)

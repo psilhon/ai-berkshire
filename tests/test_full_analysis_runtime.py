@@ -97,6 +97,16 @@ class RuntimeTests(unittest.TestCase):
         path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
         return path
 
+    def test_platform_is_explicit_and_does_not_require_an_installation(self):
+        args = ("start", "--company", "示例", "--code", "000651.SZ",
+                "--as-of", "2026-07-23", "--run-root", self.run_root)
+        self.assertNotEqual(self.cli(*args, "--platform", "unknown").returncode, 0)
+        self.assertFalse(self.run_root.exists())
+        result = self.cli(*args, "--platform", "workbuddy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.run_root / "evidence/00-analysis-manifest.json").read_text())
+        self.assertEqual(manifest["run"]["platform"], "workbuddy")
+
     def test_start_initializes_budget_and_counts_preflight_once(self):
         self.start()
         state = self.state()

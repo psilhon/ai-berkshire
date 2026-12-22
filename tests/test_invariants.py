@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ORCHESTRATOR_DOC = ROOT / "skills" / "full-company-analysis-workbuddy.md"
+ORCHESTRATOR_DOC = ROOT / "skills" / "company-analysis.md"
 
 # 本仓库自有 CLI（文档命令行 flag 的合法注册地），按文件名定位用于 CLI 归属校验
 OWN_CLIS = {

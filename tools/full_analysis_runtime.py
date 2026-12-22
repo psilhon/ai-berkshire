@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WorkBuddy 运行时负责按依赖派发、显式重试和预算。正式产物由 Gate 登记。"""
+"""全量分析运行时负责按依赖派发、显式重试和预算。正式产物由 Gate 登记。"""
 
 from __future__ import annotations
 

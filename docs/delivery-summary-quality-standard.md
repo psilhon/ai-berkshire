@@ -1,6 +1,6 @@
 # 交付总结（delivery-summary）质量标准
 
-> 适用对象：`full-company-analysis-workbuddy` 收口阶段产出的
+> 适用对象：`company-analysis` 收口阶段产出的
 > `<run_root>/evidence/attempts/summary/summary.md`（经 `register-summary` 冻结为
 > `<公司>-全量分析-总结报告.md`，再由 `render-html` 渲染为 HTML 展示件）。
 >

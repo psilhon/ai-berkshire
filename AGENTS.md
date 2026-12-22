@@ -1,13 +1,13 @@
 # AI Berkshire Agent Guide
 
 This repository contains investment research workflows, reports, and shared
-validation tools. WorkBuddy is the only supported runtime (ADR-0004,
-`docs/adr/0004-single-target-workbuddy-pipeline.md`).
+validation tools. The Python core runs locally. WorkBuddy is an optional
+integration (see `docs/adr/0005-local-core.md`).
 
 ## Project Layout
 
 - `skills/*.md`: canonical workflow source files (16 business skills, 5 user entries,
-  1 orchestration skill, 1 routing reference).
+  1 common workflow, 1 optional adapter source, 1 routing reference).
 - `workbuddy-skills/`: WorkBuddy production adapter. It is a byte-for-byte
   copy of `skills/full-company-analysis-workbuddy.md`; never edit it by hand.
 - `tools/*.py`: shared financial validation and data tools.
@@ -27,9 +27,9 @@ validation tools. WorkBuddy is the only supported runtime (ADR-0004,
   `python3 scripts/sync-workbuddy-skills.py`
 - Do not manually edit `workbuddy-skills/.../SKILL.md`; change the source and
   regenerate.
-- Changes to other `skills/*.md` need no in-repo regeneration. The user-level
-  WorkBuddy copies under `~/.workbuddy/skills/` are derived by the user-side
-  sync script outside this repository; rerun it after a skill change.
+- Maintain common orchestration in `skills/company-analysis.md`. Keep platform
+  instructions in the adapter. Never sync user installations as part of
+  development or checks. Only deploy on explicit request.
 - Tool paths in skill docs reference the documented checkout path
   `~/ai-berkshire/tools/...`. When your checkout lives elsewhere (e.g.
   `~/WorkSpace/stock/berkshire`), resolve tools against the actual

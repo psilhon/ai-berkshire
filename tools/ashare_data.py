@@ -3599,18 +3599,8 @@ def cmd_anomaly_pool(trade_date: str = None):
 # 分级定义的唯一权威源是 skills/ashare-data.md「取数级别声明」；此处仅是它在
 # CLI 层的可执行投影。决策记录见 docs/ashare-data-tiered-upgrade-plan.md。
 #
-# 两条硬约束（勿回退）：
-#   1. 不提供 --level core。L1 CORE 由 full-company-analysis-workbuddy 编排器的 feeds
-#      映射按公司动态决定（实测 12–27 条），封装成固定清单会造成静默降级。
-#   2. run-level 只服务 standalone 快查，不进主管线。主管线走 gate 的
-#      run-ashare-command 逐条执行并冻结收据，命令级血缘一条都不能塌缩。
-# ---------------------------------------------------------------------------
-
-# standalone 快查实际执行的命令集（三档当前完全相同）。
-# 原因：L1 CORE 由编排器 feeds 映射按公司动态决定，standalone 不可复现；
-# L2/L3 的候选层命令已全部作为独立子命令交付（打板三件套 + 热度层 + 互动易/财联社/
-# 研报，共 7 个），由消费方 skill 直接调用，run-level 不代跑（ADR-003）。
-# 故三档的差异只在 LEVEL_LABELS 的标题，不在执行集。
+# run-level 的三档快查共用概览命令。全量研究按公司和研究范围逐条取数，
+# 需要回执时通过 scripts/run_evidence_command.py 执行。
 LEVEL_COMMANDS = ("quote", "valuation", "financials")
 
 LEVEL_LABELS = {
@@ -3620,12 +3610,9 @@ LEVEL_LABELS = {
 }
 
 _CORE_REJECTION = (
-    "run-level 不提供 --level core。\n"
-    "  L1 CORE 由 full-company-analysis-workbuddy 编排器的 feeds 映射动态决定"
-    "（实测 12–27 条命令，随公司变化），\n"
-    "  把它封装成一份固定清单会导致取数静默降级，并使命令级血缘塌缩。\n"
-    "  管线取数请走 gate 的 run-ashare-command 逐条执行并冻结收据；\n"
-    "  standalone 快查请用 --level quick / enhanced / full。"
+    "run-level 不提供 --level core。L1 按公司和研究范围选择命令。\n"
+    "全量研究请用 scripts/run_evidence_command.py 逐条执行并保存回执。\n"
+    "独立快查请用 --level quick / enhanced / full。"
 )
 
 
@@ -3707,10 +3694,10 @@ def cmd_run_level(target: str, level: str = "quick"):
     print("=" * 60)
     print(f"取数级别: {LEVEL_LABELS[normalized]}")
     print("=" * 60)
-    print("⚠️ 本命令仅服务 standalone 快查，不用于 full-company-analysis-workbuddy 主管线。")
-    print("   管线取数走 gate 的 run-ashare-command 逐条执行并冻结收据。")
+    print("⚠️ 本命令仅服务 standalone 快查，不用于 company-analysis 主管线。")
+    print("   管线取数走 scripts/run_evidence_command.py 逐条执行并冻结收据。")
     if normalized != "quick":
-        print("   L1 层由编排器 feeds 映射驱动，standalone 不可复现，本命令不代跑。")
+        print("   L1 层由研究任务按公司决定，standalone 不可复现，本命令不代跑。")
     print()
 
     code = _resolve_target(target)
@@ -3804,7 +3791,7 @@ def build_parser():
     add("valuation", cmd_valuation, "估值指标", code)
     add("run-level", cmd_run_level, "按取数级别串跑已就位命令（standalone 快查专用，不支持 core）",
         field('target', help='六位代码或公司名（公司名先 search 定码）'),
-        field('--level', default='quick', help='取数级别 quick/enhanced/full，默认 quick；不支持 core（L1 由编排器 feeds 映射动态决定）'))
+        field('--level', default='quick', help='取数级别 quick/enhanced/full，默认 quick；不支持 core（L1 由研究任务按公司决定）'))
 
     # 财务、分部与治理
     add("financials", cmd_financials, "核心财务数据（近5年）", code)

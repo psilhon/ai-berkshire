@@ -929,8 +929,8 @@ class TestRunLevelCommand(OfflineAshareDataTestCase):
             ashare_data.cmd_run_level("600519", "core")
         message = str(ctx.exception)
         self.assertIn("不提供 --level core", message)
-        self.assertIn("run-ashare-command", message)
-        self.assertIn("feeds", message)
+        self.assertIn("run_evidence_command.py", message)
+        self.assertIn("按公司", message)
 
     def test_core_level_rejected_case_insensitively(self):
         with self.assertRaises(ValueError):
@@ -975,8 +975,8 @@ class TestRunLevelCommand(OfflineAshareDataTestCase):
         with redirect_stdout(StringIO()) as out:
             ashare_data.cmd_run_level("600519", "quick")
         text = out.getvalue()
-        self.assertIn("不用于 full-company-analysis-workbuddy 主管线", text)
-        self.assertIn("run-ashare-command", text)
+        self.assertIn("不用于 company-analysis 主管线", text)
+        self.assertIn("run_evidence_command.py", text)
 
     # --- 逐条呈现，不聚合 --------------------------------------------------
 

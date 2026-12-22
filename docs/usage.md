@@ -1,10 +1,29 @@
 # AI Berkshire 使用指南
 
-本项目用于投资研究、证据核验和事后复盘。研究流程由 WorkBuddy 驱动，本地 Python 工具负责取数、计算、登记、检查和汇总。仅供学习研究，不提供自动交易功能。
+本项目用于投资研究、证据核验和事后复盘。研究流程可由研究者或外部执行端驱动，本地 Python 工具负责取数、计算、登记、检查和汇总。仅供学习研究，不提供自动交易功能。
+
+## 本地运行
+
+在仓库根目录执行以下命令，不需要登录桌面应用。
+
+```bash
+python3 tools/financial_rigor.py calc --expr '120/800*100'
+python3 scripts/review.py status
+python3 scripts/review.py due
+python3 scripts/build_home.py
+```
+
+全量研究先运行 `date`，再按照[通用流程](../skills/company-analysis.md)操作。以下命令会创建一次本地运行，默认记录为 `local`。
+
+```bash
+python3 scripts/full_analysis.py start --company 格力电器 --code 000651.SZ --as-of "$(date +%F)"
+```
+
+确认标的后，取回执中的绝对目录作为 `RUN_ROOT`，执行 `python3 scripts/full_analysis.py next-work --run-root "$RUN_ROOT"` 领取任务。领取会改变状态，查询进度请用 `status`。研究者或外部执行端负责完成报告、独立分析及评审，命令本身不启动模型。原有运行目录可直接继续使用。
 
 ## 第一次使用
 
-未安装时先读[安装与恢复说明](../README.md#2-安装与恢复-skills)。在 **WorkBuddy 对话框**直接说出需求，或输入相应短命令加上问题。原有专业命令仍可直接使用。
+使用[可选 WorkBuddy 适配器](workbuddy.md)时，可直接说出需求，或输入相应短命令加上问题。原有专业命令仍可直接使用。
 
 | 常用入口 | 自然语言示例 | 返回内容 |
 |---|---|---|
@@ -22,11 +41,11 @@
 | 研究腾讯 | 默认标准档，完整业务、财务与估值，按需增加行业、治理和多视角分析 | 报告、HTML 和假设草稿，按需评审 |
 | 深度研究腾讯 | 全量单元、行业、管理层、四视角、多情景、投资论文及评估 | 总结、HTML、分项报告和实际评估结果 |
 
-示例标的仅供演示。可注明代码、市场、截止日和“只预览”。报告写入以授权范围为准。高成本全量研究需分别确认启动和收口。旧的全量命令仍可仅交付、按需评估。专业操作和复盘文件由 WorkBuddy 处理，后面的命令供维护与核验使用。
+示例标的仅供演示。可注明代码、市场、截止日和“只预览”。报告写入以授权范围为准。高成本全量研究需分别确认启动和收口。旧的全量命令仍可仅交付、按需评估。专业操作和复盘文件由当前执行端处理，后面的命令供维护与核验使用。
 
 ## 业务功能速查
 
-下表均为 WorkBuddy 对话示例。使用新机器时，先按[安装与恢复说明](../README.md#2-安装与恢复-skills)配置。本项目仅支持 WorkBuddy 编排，单独运行 Python 工具不需要启动整套投研流程。
+下表均为 WorkBuddy 对话示例。使用新机器时，先按[安装与恢复说明](../README.md#2-安装与恢复-skills)配置。单独运行 Python 工具不需要启动整套投研流程。
 
 | 场景 | 输入示例 | 主要用途 |
 |---|---|---|
@@ -64,7 +83,7 @@
 4. **可选评估**。结构审计检查完整性，语义评审检查内容，`finalize` 执行准出，`doctor` 给出运行质量告警。HTML 生成与评审通过是两个不同状态。
 5. **计划草稿**。仅在准出成功且正式论文包含有效的 `research-plan` 附录时，自动在本次运行的 `evidence/` 下创建草稿。回执中 `draft` 表示已生成，`skipped` 表示无可提取项，`error` 表示提取失败。草稿不参与计分。
 
-只运行 `python3 scripts/full_analysis.py start` 会初始化运行，后续仍需 WorkBuddy 派发研究任务。查询已有运行时，在终端从仓库根目录执行，把 RUN_ROOT 换成实际目录。
+只运行 `python3 scripts/full_analysis.py start` 会初始化运行，后续由研究者或外部执行端领取任务。查询已有运行时，在终端从仓库根目录执行，把 RUN_ROOT 换成实际目录。
 
 ```bash
 RUN_ROOT='local/Company/证券代码-公司名/运行目录'
@@ -99,12 +118,11 @@ python3 scripts/full_analysis.py doctor --run-root "$RUN_ROOT"
 date
 python3 tools/ashare_data.py quote 600519
 python3 tools/ashare_data.py --help
-python3 tools/financial_rigor.py calc --expr '120/800*100'
 python3 tools/financial_rigor.py --help
 python3 tools/equity_dcf.py --demo
 ```
 
-- `financial_rigor.py` 支持精确计算、市值和估值验算、跨来源比较及三情景估值。上例使用合成数字，结果为 15。
+- `financial_rigor.py` 支持精确计算、市值和估值验算、跨来源比较及三情景估值。本地运行示例使用合成数字，结果为 15。
 - `equity_dcf.py` 支持现金流折现、反向估值和情景分析。演示用于了解输入与输出，实际估值需要自己的假设文件。
 - `report_audit.py` 从最终报告提取样本，按原始发布方填写两组核验值，再用同一份原报告和完整清单判决。旧版抽检数组请重新执行 `extract`，保留完整 JSON 并在 `verdict` 中传入 `--report` 和 `--results-file`。转载同一报告不能当作独立来源。抽检通过的范围限于被核对的数值。详见[抽检命令](../SKILLS-GUIDE.md#报告抽检与用量统计)。
 
@@ -166,4 +184,4 @@ python3 scripts/review.py register
 
 ## 环境检查
 
-在仓库根目录运行 `bash scripts/check.sh` 检查测试、技能规则、仓库内编排镜像、报告索引、已生成的研究首页及全量契约。已安装仓库外同步器的机器可用 `python3 ~/.workbuddy/berkshire-skill-sync/sync.py --check` 核对用户级技能副本。检查通过不代表外部数据实时可用。
+在仓库根目录运行 `bash scripts/check.sh` 检查测试、技能规则、仓库内编排镜像、报告索引、已生成的研究首页及全量契约。检查不访问用户级技能目录。检查通过不代表外部数据实时可用。

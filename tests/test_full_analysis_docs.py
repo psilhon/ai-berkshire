@@ -9,6 +9,7 @@ REPO = Path(__file__).resolve().parents[1]
 ACTIVE_DOCS = (
     REPO / "README.md",
     REPO / "SKILLS-GUIDE.md",
+    REPO / "skills/company-analysis.md",
     REPO / "skills/full-company-analysis-workbuddy.md",
     REPO / "workbuddy-skills/full-company-analysis-workbuddy/SKILL.md",
 )
@@ -56,7 +57,7 @@ class FullAnalysisDocumentationTests(unittest.TestCase):
         # 只钉住命令名与它们的先后顺序，不钉具体命令行片段——lean 文档已把
         # 评估层写成散文式清单（`audit`/`finalize`），精确子串会随措辞漂移而误报。
         text = (
-            REPO / "skills/full-company-analysis-workbuddy.md"
+            REPO / "skills/company-analysis.md"
         ).read_text(encoding="utf-8")
         for command in ("register-summary", "render-html", "audit", "finalize"):
             self.assertIn(command, text, f"收口流程缺命令 {command}")

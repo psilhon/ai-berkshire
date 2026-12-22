@@ -1,12 +1,12 @@
 # 研究与报告规范
 
-操作步骤见[使用指南](docs/usage.md)。全量运行遵循[编排流程](skills/full-company-analysis-workbuddy.md)和[运行契约](tools/full_analysis_contract.json)。具体研究方法以各技能正文为准。
+操作步骤见[使用指南](docs/usage.md)。全量运行遵循[编排流程](skills/company-analysis.md)和[运行契约](tools/full_analysis_contract.json)。具体研究方法以各技能正文为准。
 
 ## 入口规则
 
-WorkBuddy 通过五个入口的描述识别自然语言请求。用户明确指定专业命令时优先按原命令执行。只加载当前任务需要的方法正文，传递原问题、标的、代码、市场、期间和已确认的保存范围。先按下文核对日期及数据质量。
+使用支持技能的执行端时，按五个入口的描述匹配请求。用户明确指定专业命令时优先按原命令执行。只加载当前任务需要的方法正文，传递原问题、标的、代码、市场、期间和已确认的保存范围。先按下文核对日期及数据质量。
 
-遇到同名证券、市场或范围有重大歧义时先澄清。可以一次列清本次取数、分析及本地保存范围供选择，保留明确同意的记录。已确认且范围未变时沿用授权，遵循专业方法的停止条件。全量启动、收口分别确认。登记假设、访问敏感信息和外发须另获相应授权。只向用户汇报结果、缺口和必要决策，工具由 WorkBuddy 执行。
+遇到同名证券、市场或范围有重大歧义时先澄清。可以一次列清本次取数、分析及本地保存范围供选择，保留明确同意的记录。已确认且范围未变时沿用授权，遵循专业方法的停止条件。全量启动、收口分别确认。登记假设、访问敏感信息和外发须另获相应授权。只向用户汇报结果、缺口和必要决策，工具由当前执行端调用。
 
 用户要求查看或刷新研究首页时，在仓库根目录执行 `python3 scripts/build_home.py`，返回本机 `local/index.html` 路径并报告警告。独立报告或复盘文件更新后也用此命令刷新。
 
@@ -85,7 +85,7 @@ python3 scripts/full_analysis.py usage --run-root "$RUN_ROOT"
 | /a-share-market-sentiment | `A股市场情绪-{YYYYMMDD}.md`（情绪评级 + 仓位分档） | 根目录 |
 | /macro-liquidity | `宏观流动性-{YYYYMMDD}.md`（美元层 + A股层双水位） | 根目录 |
 | /a-share-prospectus-analysis | `{公司名}-招股书-{YYYYMMDD}.md`（独立归档于 `local/IPO/{公司名}-{代码}/`） | `local/IPO/{公司名}-{代码}/` |
-| /full-company-analysis-workbuddy | 使用启动时返回的 `run_root` | `local/Company/<code>-<公司>/` |
+| /company-analysis | 使用启动时返回的 `run_root` | `local/Company/<code>-<公司>/` |
 
 ## 公开仓库与隐私边界
 

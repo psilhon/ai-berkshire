@@ -19,14 +19,16 @@ class WorkBuddyAdapterTests(unittest.TestCase):
         self.assertIn("registry-schema: full-analysis-contract/lean-v1", text)
         self.assertIn("tools/full_analysis_contract.json", text)
         self.assertIn("WorkBuddy 原生 Agent", text)
+        self.assertIn("--platform workbuddy", text)
+        self.assertIn("skills/company-analysis.md", text)
         self.assertIn("next-work", text)
         self.assertIn("submit-result", text)
         self.assertNotIn("full_analysis_orchestrator.py", text)
         self.assertNotIn("subprocess.Popen", text)
 
-    def test_adapter_states_lean_two_bottom_lines(self):
-        """lean 模式的两条底线必须写在适配器里：报告是唯一交付物 + 失败显式声明。"""
-        text = ADAPTER.read_text(encoding="utf-8")
+    def test_common_workflow_states_lean_two_bottom_lines(self):
+        text = (REPO / "skills/company-analysis.md").read_text(encoding="utf-8")
+        self.assertNotIn("workbuddy", text.lower())
         self.assertIn("两条底线", text)
         self.assertIn("唯一交付物", text)
         self.assertIn("mark-failed", text)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """全量公司分析 Gate v2：负责确定性登记、实质验收、晋级与最终收口。
 
-WorkBuddy Runtime 负责调度；Gate 不启动 Agent、不读取报告正文做主观判断，
+运行时负责调度；Gate 不启动 Agent、不读取报告正文做主观判断，
 但会确定性验证 Contract/Result Bundle、报告结构、路径、哈希和状态机。
 """
 
@@ -57,6 +57,7 @@ from substance import (  # noqa: E402,F401
     section_blocks as _section_blocks,
     substance_errors as _substance_errors,
 )
+PLATFORMS = ("local", "workbuddy")
 DEFAULT_REGISTRY = CONTRACT_PATH
 RESULT_SCHEMA_PATH = TOOLS_DIR / "full_analysis_result_schema.json"
 # Run 目录布局（2026-08-30 架构评审候选②）：路径常量与判定谓词收进 run_layout，
@@ -695,8 +696,8 @@ def build_run_root(repo_root: Path, code: str, company: str) -> Path:
 
 def cmd_init(args: argparse.Namespace) -> int:
     registry = load_registry(Path(args.registry))
-    if args.platform != "workbuddy":
-        raise GateError("生产全量分析只接受 WorkBuddy platform", 2)
+    if args.platform not in PLATFORMS:
+        raise GateError("不支持的执行来源", 2)
     # 2026-08-30：放行港股 .HK（5 位代码，如 00700.HK）；A 股仍限 6 位。
     if not re.match(r"^[0-9A-Z]{6}\.(SH|SZ|BJ)$|^[0-9A-Z]{5}\.HK$", args.code):
         raise GateError(f"证券代码格式非法: {args.code}", 2)
@@ -1488,7 +1489,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--company", required=True)
     init.add_argument("--code", required=True)
     init.add_argument("--as-of", required=True)
-    init.add_argument("--platform", choices=["workbuddy"], required=True)
+    init.add_argument("--platform", choices=PLATFORMS, default="local")
     init.add_argument("--run-root")
     init.add_argument(
         "--allow-stale", action="store_true", default=False,
