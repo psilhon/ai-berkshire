@@ -196,6 +196,11 @@ class FullAnalysisE2ETests(unittest.TestCase):
             lease = json.loads(leased.stdout)
             self.assertEqual(lease["status"], "LEASED")
             skill_id = lease["skill_id"]
+            if skill_id == "financial-data":
+                self.assertGreater(lease["shared"]["fact_count"], 0)
+                self.assertEqual(lease["shared"]["reports"][0]["skill_id"], "ashare-data")
+                shared = self.cli("shared", "--run-root", self.run_root)
+                self.assertTrue(json.loads(shared.stdout)["facts"])
             spec = by_id[skill_id]
             self.assertEqual(lease["report_guidance"], spec["report_guidance"])
             self.assertIn(spec["report_guidance"], lease["methodology_text"])

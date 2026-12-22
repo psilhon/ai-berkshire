@@ -29,6 +29,7 @@ from pathlib import Path
 
 import full_analysis_usage as usage
 import run_store
+from shared_research import reuse_metrics
 
 STABILITY_SCHEMA_VERSION = "stability-report/v1"
 
@@ -342,6 +343,7 @@ def compare(run_roots: list[Path], output_dir: Path | None = None) -> tuple[dict
             "evidence_count_variance": _evidence_count_variance(valid_roots),
             "doctor_agreement": _doctor_agreement(valid_roots),
             "usage": _usage_metrics(manifests, valid_roots),
+            "reuse": [reuse_metrics(root, manifest) for root, manifest in zip(valid_roots, manifests)],
         },
     }
 

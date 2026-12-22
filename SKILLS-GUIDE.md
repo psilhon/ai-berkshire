@@ -11,6 +11,22 @@
 - 用 `tools/financial_rigor.py` 精确计算市值、估值、PE、ROE 和情景结果。市值用股价乘总股本复核。
 - 发布前完成数值抽检。全量单元另须通过 `self-check` 和 Gate。可选的运行审计与语义评审各有独立结果。
 
+## 共享研究
+
+同一运行先查 `shared --field <字段>`，按公司、期间、币种、单位、统计范围和截止日匹配。确认来源确实独立、数值一致且仍有效后，引用 `fact_id`、原始出处和正式报告路径。遇到缺口、冲突、过期或重大结论要独立复核。其他角色的判断不能代替自己的初判。
+
+| 上游 | 下游如何复用 |
+|---|---|
+| `ashare-data` | 登记公司、股价、股本、市值、历年财务、分部、财报和公告。由 `financial-data` 复核原始来源、补充缺项并调用精确计算工具。 |
+| `quality-screen` | `investment-checklist` 复用筛选指标，专注否决项和买入条件。 |
+| `investment-research` | 负责商业模式和估值依据。`investment-team` 独立检验风险、反证和情景，保留不同判断。 |
+| `industry-research` | `industry-funnel` 引用行业全景与竞争格局，只增加公司筛选和淘汰依据。 |
+| `bottleneck-hunter` | `serenity-perspective` 可引用瓶颈清单，补充关键环节、机构与趋势验证。 |
+| `earnings-review`、`management-deep-dive` | 分别负责盈利质量与治理。其他报告引用相关指标和证据，避免整表重复。 |
+| `news-pulse` | `thesis-tracker` 以事件、财报和原假设为基础，更新验证日期和失效条件。总结负责综合判断。 |
+
+用既有 `fact_updates` 和 `source_records` 登记，每个发布方的原始观测用不同的 `fact_id`，仅关联该次观测的 `source_id`。同指标各次观测统一 `field`、`period`、`unit`、`currency`（非货币填 N/A）、`scope`、`as_of`（默认运行截止日）。保留原始发布方、链接、发布日期和查询时间。来源不同的值即使相同也分开保存。既有证据只引用，禁止抢用原 ID 或复制成新事实。
+
 ## 报告抽检与用量统计
 
 发布前确定最终报告路径 `REPORT` 和新清单路径 `AUDIT`。独立研究的清单保存在 `local/` 内。全量运行只用本次 attempt 目录。以下示例由仓库根目录执行。

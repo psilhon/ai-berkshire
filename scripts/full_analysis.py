@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import full_analysis_gate as gate  # noqa: E402
 import full_analysis_correction as correction  # noqa: E402  # correction 分区（候选⑩外移）
+import shared_research
 import full_analysis_runtime as runtime  # noqa: E402
 import full_analysis_audit as audit_tool  # noqa: E402
 import full_analysis_doctor as doctor  # noqa: E402
@@ -61,6 +62,11 @@ def parser() -> argparse.ArgumentParser:
                        help="跳过 E1 版本门禁（HEAD 落后最新 tag，或无 git/tag/命令异常导致不可判定时仍启动；"
                             "仅在人工确认目标版本无误后使用）")
     sub.add_parser("status", help="查看交付、评估和单元进度").add_argument("--run-root", required=True)
+    shared = sub.add_parser("shared", help="查询同一运行的事实、来源和重复情况")
+    shared.add_argument("--run-root", required=True)
+    filters = shared.add_mutually_exclusive_group()
+    filters.add_argument("--field", help="只查看指定字段")
+    filters.add_argument("--metrics", action="store_true", help="统计同源观测和重复表格行")
     sub.add_parser("usage", help="查看本次运行已登记的耗时、Token 和费用").add_argument("--run-root", required=True)
     cleanup = sub.add_parser("cleanup", help="只读清理预览")
     cleanup.add_argument("--run-root", required=True); cleanup.add_argument("--dry-run", action="store_true")
@@ -163,6 +169,11 @@ def main(argv=None) -> int:
             emit(report)
             return code
         root = Path(args.run_root)
+        if args.command == "shared":
+            manifest = gate.load_manifest(root)
+            emit(shared_research.reuse_metrics(root, manifest) if args.metrics
+                 else shared_research.shared_facts(manifest, args.field))
+            return 0
         if args.command == "usage":
             emit(runtime.usage_summary(root))
             return 0

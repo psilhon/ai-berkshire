@@ -36,6 +36,7 @@ python3 scripts/full_analysis.py start --company "$COMPANY" --code "$CODE" --as-
 python3 scripts/full_analysis.py next-work --run-root "$RUN_ROOT"
 ```
 
+- 先看 `shared` 中的事实数及已完成报告索引，按 `SKILLS-GUIDE.md` 的共享研究规则查询同口径数据。独立角色先形成初判，再与已有判断比较。
 - 收到 `LEASED`，把本次标识、完整 `methodology_text` 和 `report_guidance` 交给独立 Agent。若显式使用引用模式，先按 `methodology_ref` 读取并核对摘要。行业全景与精选共用方法，按本次指引分别执行。
 - `fanout_required=true` 对应 `roles.mode=independent_then_integrator`。按 `required_roles` 派出独立角色，分别写 `role-<角色>.md`。最后由整合 Agent 读取全部备忘录，保留分歧和判断依据。禁止脚本代派或一人代写多份。
 - 收到 `NO_WORK` 时，只有 `ready_for_summary=true` 才能进入收口。否则查看 `reason` 与 `status`。有执行中的任务就等待结果，有失败或阻塞就报告原因。禁止把暂时无任务当作全部完成。

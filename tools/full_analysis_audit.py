@@ -30,7 +30,7 @@ from full_analysis_snapshot import analysis_snapshot
 from financial_rigor import build_rigor_argv, REPLAYABLE_OPERATIONS
 
 import run_store
-from source_identity import source_identity
+from source_identity import publisher_identity as _source_identity
 
 
 DEFAULT_REGISTRY = str(Path(__file__).resolve().parent / "full_analysis_contract.json")
@@ -79,14 +79,6 @@ def _violation(code: str, skill_id: str, detail: str, *, correctable: bool = Tru
     # correctable=True：证据账本类错误，可通过 submit-correction 定向修正，不消耗新 attempt
     # （编排器据此分流 CORRECTABLE_EVIDENCE vs REPORT_REQUIRED_RETRY）。
     return [{"code": code, "skill_id": skill_id, "detail": detail, "correctable": correctable}]
-
-
-def _source_identity(source: dict) -> str | None:
-    publisher = source_identity(source.get("publisher"))
-    url = source.get("url")
-    if not publisher and isinstance(url, str) and url.strip().lower().startswith(("https://", "http://", "//")):
-        return source_identity(url)
-    return publisher
 
 
 def _eval_min_facts(skill_id, rule, ev, _context):

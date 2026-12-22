@@ -98,6 +98,19 @@ python3 tools/equity_dcf.py --demo
 - `equity_dcf.py` 支持现金流折现、反向估值和情景分析。演示用于了解输入与输出，实际估值需要自己的假设文件。
 - `report_audit.py` 从最终报告提取样本，按原始发布方填写两组核验值，再用同一份原报告和完整清单判决。旧版抽检数组请重新执行 `extract`，保留完整 JSON 并在 `verdict` 中传入 `--report` 和 `--results-file`。转载同一报告不能当作独立来源。抽检通过的范围限于被核对的数值。详见[抽检命令](../SKILLS-GUIDE.md#报告抽检与用量统计)。
 
+### 查询本次研究的共享数据
+
+在 WorkBuddy 要求“复用已核验的财务数据，只补本期变化和缺口”。维护时可从同一运行读取已有事实与正式报告的重复统计。
+
+```bash
+python3 scripts/full_analysis.py shared --run-root "$RUN_ROOT" --field revenue
+python3 scripts/full_analysis.py shared --run-root "$RUN_ROOT" --metrics
+```
+
+省略 `--field` 可看全部字段。只有同口径、逐来源独立记录的数值才可自动比对。`consistent` 表示通过精确计算工具的差异检查，仍须确认转载关系和时效。缺少口径、冲突或低置信信息只供查证。
+
+`benchmark` 的 `metrics.reuse` 按运行顺序列出同一指标同一发布方的重复观测数和跨报告相同数字表格行数。前者只统计登记记录，后者忽略表头、行内单元格两端空格和同篇重复。缺失或内容变动的报告计入 `skipped_reports`。这些指标可帮助定位重复内容，无法直接推算网络请求量或费用节省。
+
 ## 登记、到期管理与看板
 
 先按[复盘指南](research-review.md)准备计划、观察模板和清单。清单由使用者明确列出要比较的文件，路径相对于清单本身。以下命令假定已经将它保存为 `local/reviews/manifest.json`。已有其他批次时，直接使用该批次的路径。

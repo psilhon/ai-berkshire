@@ -35,3 +35,11 @@ def source_identity(value):
         if name in aliases or name.endswith("." + domain):
             return domain
     return name if name not in _EMPTY and any(c.isalnum() for c in name) else None
+
+
+def publisher_identity(source: dict) -> str | None:
+    publisher = source_identity(source.get("publisher"))
+    url = source.get("url")
+    if not publisher and isinstance(url, str) and url.strip().lower().startswith(("https://", "http://", "//")):
+        return source_identity(url)
+    return publisher

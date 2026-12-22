@@ -39,6 +39,7 @@ from run_layout import (  # noqa: E402
 # runtime 只保留"何时写、写什么策略"（状态机流转、预算扣减等）。
 import run_store  # noqa: E402
 import full_analysis_usage as usage
+from shared_research import references
 from substance import SUCCESS_TERMINAL_STATUSES, SUBSTANTIVE_MIN_CHARS
 
 PARTIAL_REPORT = "PARTIAL_REPORT.md"
@@ -336,6 +337,13 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
     else:
         methodology_text += spec_text + SUBMISSION_DIRECTIVE
     roles = skill["roles"]
+    try:
+        manifest = run_store.load_manifest(run_root)
+    except run_store.RunStoreError as exc:
+        raise RuntimeErrorState(str(exc), code=exc.code) from exc
+    shared = {"fact_count": len(manifest.get("facts", [])),
+              "reports": references(manifest, done_skills)}
+    methodology_text += "\n按 SKILLS-GUIDE.md 的共享研究规则使用 shared。先查已有事实，只补缺口，独立复核和反证照常进行。\n"
     attempt = unit["attempts"] + 1
     attempt_id = f"attempt-{unit['work_unit_id']}-{attempt}"
     unit.update({"status": "LEASED", "attempts": attempt})
@@ -351,6 +359,7 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
         "methodology_path": spec,
         "report_guidance": guidance,
         "formal_path": skill["artifact"]["formal_path"],
+        "shared": shared,
         "methodology_text": methodology_text,
         "methodology_ref": methodology_ref,
         "methodology_sha256": methodology_sha256,

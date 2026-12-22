@@ -683,7 +683,7 @@ def _json_valuation(price, eps=None, bvps=None, fcf_per_share=None,
     return _envelope("verify-valuation", inputs, result, outcome, exit_code)
 
 
-def _json_cross_validate(field_name, source_values, unit="", tolerance_pct=Decimal("2.0")):
+def cross_check(field_name, source_values, unit="", tolerance_pct=Decimal("2.0")):
     values, tol, median, rows, all_ok = _cross_validate_core(
         field_name, source_values, tolerance_pct)
     sources = [{"source": row["source"], "value": _dstr(row["value"]),
@@ -695,6 +695,9 @@ def _json_cross_validate(field_name, source_values, unit="", tolerance_pct=Decim
     inputs = {"field": field_name, "unit": unit,
               "values": {k: _dstr(v) for k, v in values.items()}}
     return _envelope("cross-validate", inputs, result, outcome, exit_code)
+
+
+_json_cross_validate = cross_check  # 兼容已有 JSON 命令与调用者
 
 
 def _json_benford(values):
