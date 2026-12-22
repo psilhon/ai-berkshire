@@ -1659,18 +1659,30 @@ def cmd_hsgt_flow(trade_date: str = None):
     if not r.get("ok"):
         print(f"❌ moneyflow_hsgt 查询失败: {r.get('message', '未知')}")
         return CommandOutcome(False)
-    d = r["data"][0]
-    print(f"{'='*60}")
-    print(f"沪深港通资金流向: {trade_date}")
-    print(f"数据来源: Tushare moneyflow_hsgt")
-    print(f"{'='*60}\n")
-    north = float(d.get("north_money", 0) or 0)
-    south = float(d.get("south_money", 0) or 0)
-    print(f"  北向资金净流入: {north/1e4:.2f}亿元")
-    print(f"  南向资金净流入: {south/1e4:.2f}亿元")
-    print(f"  沪股通: {float(d.get('hgt',0))/1e4:.2f}亿  深股通: {float(d.get('sgt',0))/1e4:.2f}亿")
-    print(f"  港股通(沪): {float(d.get('ggt_ss',0))/1e4:.2f}亿  港股通(深): {float(d.get('ggt_sz',0))/1e4:.2f}亿")
-    return CommandOutcome(True)
+    rows = r.get("data") or []
+    if len(rows) != 1 or rows[0].get("trade_date") != trade_date:
+        print("沪深港通数据缺失、重复或日期不符")
+        return CommandOutcome(False)
+    row = rows[0]
+    print(f"沪深港通 {trade_date} · Tushare moneyflow_hsgt（原始单位百万元）")
+    # 2024-08-19 起北向日终只披露总额。旧口径也不用于当前方向评级。
+    kind = "成交总额" if trade_date >= "20240819" else "历史净额"
+
+    def display(key):
+        value = row.get(key)
+        if value in (None, ""):
+            return "缺失"
+        return f"{Decimal(str(value)) / 100:.4f}亿元"
+
+    print(f"北向{kind} {display('north_money')}，沪股通 {display('hgt')}，深股通 {display('sgt')}")
+    if trade_date >= "20240819":
+        print("北向净方向不可得，不参与评级")
+    print("南向原始字段（口径待核，不推断净额）",
+          {k: row.get(k) for k in ("south_money", "ggt_ss", "ggt_sz")})
+    if row.get("north_money") in (None, ""):
+        return CommandOutcome(True, warnings=["北向金额缺失"])
+    key = "north_turnover_million" if trade_date >= "20240819" else "north_historical_net_million"
+    return CommandOutcome(True, data={"trade_date": trade_date, key: str(row["north_money"])})
 
 
 def cmd_hsgt_top10(trade_date: str = None):
@@ -1751,10 +1763,23 @@ def cmd_margin(code: str = None, trade_date: str = None):
     print(title)
     print(f"数据来源: Tushare margin/margin_detail，共 {len(r['data'])} 条")
     print(f"{'='*60}\n")
-    for d in r["data"][:15]:
-        rzye = float(d.get("rzye", 0) or 0)
-        rqye = float(d.get("rqye", 0) or 0)
-        print(f"  {d.get('ts_code','汇总'):12s}  融资余额={rzye/1e8:.2f}亿  融券余额={rqye/1e8:.2f}亿")
+    rows = r["data"]
+    if not rows:
+        print("无当日数据，不能计算全市场融资余额")
+        return CommandOutcome(True, warnings=["margin 空结果"])
+    for d in rows[:15]:
+        label = d.get("ts_code") or d.get("exchange_id") or "未标明"
+        amounts = ["缺失" if d.get(k) in (None, "") else f"{Decimal(str(d[k])) / 10**8:.2f}亿"
+                   for k in ("rzye", "rqye")]
+        print(f"  {label:12s}  融资余额={amounts[0]}  融券余额={amounts[1]}")
+    if not code:
+        if (len(rows) != 3 or {r.get("exchange_id") for r in rows} != {"SSE", "SZSE", "BSE"}
+                or any(r.get("trade_date") != trade_date or r.get("rzye") in (None, "") for r in rows)):
+            print("三所数据不完整、重复或错期，禁止按全市场使用")
+            return CommandOutcome(False)
+        total = sum(Decimal(str(r["rzye"])) for r in rows)
+        print(f"  沪深京融资余额合计={total / 10**8:.4f}亿元")
+        return CommandOutcome(True, data={"trade_date": trade_date, "rzye_yuan": str(total)})
     return CommandOutcome(True)
 
 
@@ -3857,7 +3882,7 @@ def build_parser():
         field('--source', default='ths', choices=['ths', 'dc'], help='数据源 ths/dc，默认 ths'),
         trade_date)
     add("north-hold", cmd_north_hold, "北向持股趋势 外资情绪（Tushare hk_hold）", code)
-    add("hsgt-flow", cmd_hsgt_flow, "沪深港通资金流向 北向/南向（Tushare moneyflow_hsgt）", trade_date)
+    add("hsgt-flow", cmd_hsgt_flow, "沪深港通 北向成交与南向原始值（Tushare moneyflow_hsgt）", trade_date)
     add("hsgt-top10", cmd_hsgt_top10, "沪深港通十大成交股（Tushare hsgt_top10）", trade_date)
     add("margin", cmd_margin, "融资融券 余额/明细（Tushare margin/margin_detail）",
         field('code', nargs='?', default=None, help='股票代码（缺省查全市场汇总）'),
