@@ -1,36 +1,19 @@
 #!/usr/bin/env python3
-"""run_layout.py — run 目录布局的唯一真源（2026-08-30 架构评审候选②）。
-
-此前 run 目录的知识散布三个模块、五处字面量：
-  - gate.py:375 / 1058  `str(rel).startswith("evidence/attempts/")`（artifact 准入）
-  - gate.py:1182        `rel.as_posix().startswith("evidence/attempts/summary/")`（总结路径）
-  - mk_result_bundle.py:358  `rel.startswith("evidence/attempts/")`（生成器侧）
-  - scripts/full_analysis.py:175  手工拼 `evidence/attempts/<skill_id>/...`（cleanup）
-加上"三个状态文件各归谁写"：
-  - gate 写 MANIFEST / EVENTS，runtime 写 RUNTIME_STATE（各自定义一次）
-改一次目录结构要追 3 个模块 5 处调用点，locality 极差——典型的知识散布。
-
-本模块把**布局**（路径常量 + 判定谓词）收成一条缝：调用方只学常量与两个谓词。
-注意边界：本模块只管"东西放在哪"，**不管"怎么读写"**——状态文件 I/O 归
-run_store.py，写入时机与校验策略归 gate（manifest / events）与
-runtime（runtime-state / usage）。
-
-三层分工：run_layout（放在哪）→ run_store（怎么读写）→ gate/runtime（何时写）。
-
-与 substance.py / full_analysis_contract.py 同模式：小 interface、确定性、无副作用。
-"""
+"""全量分析目录布局和路径判定。读写由 run_store 负责。"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 # ---- 产出物目录 ----
-# ---- 产出物目录 ----
 # evidence 根目录：账本种子文件（facts/sources/calculations/artifacts.json）等
 # 散文件的父目录；此前 gate:788 直拼 "evidence"/name，是全仓最后一处字面量。
 EVIDENCE_REL = Path("evidence")
 # attempt 目录：每个业务单元一次的尝试产物（report.md / result.json …）
 ATTEMPTS_REL = EVIDENCE_REL / "attempts"
+AUDIT_RESULT_REL = EVIDENCE_REL / "audit/audit-result.json"
+REVIEW_INDEX_REL = EVIDENCE_REL / "review/review-index.json"
+REVIEW_SUMMARY_REL = EVIDENCE_REL / "review/semantic-review-summary.json"
 # 总结专属子目录：deep-summary 的熔炼产物必须先落在这里才被 Gate 接受
 SUMMARY_ATTEMPTS_REL = ATTEMPTS_REL / "summary"
 

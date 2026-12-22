@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""full-analysis-contract 契约的唯一解析缝（Contract 深模块）。
-
-全量公司分析管线的契约真源是 tools/full_analysis_contract.json（13 个工作单元）。
-此前 gate.load_registry / runtime._load_registry / mk_result_bundle.find_skill /
-review.load_registry 各自重新实现「读 JSON + 找 skill」，schema 演进要追 N 个调用点。
-本模块收敛为一条缝：调用方只学 4 个名字。
-
-设计约束：
-- 零依赖：不 import gate/runtime/audit 等任何执行模块（与 check-full-analysis-contract.py
-  的独立性立场一致——契约解析不得与执行代码耦合）。
-- 错误通道留给调用方：本模块抛 ContractError（带 code），调用方在自己的 adapter
-  里翻译成 GateError / fail() / 降级空表，保持既有退出码语义逐字不变。
-"""
+"""全量分析契约的读取、查找和依赖校验。"""
 from __future__ import annotations
 
 import json
@@ -24,6 +12,9 @@ SUPPORTED_SCHEMA_VERSIONS = (
     "full-analysis-contract/lean-v1",
 )
 
+SUPPORTED_MANIFEST_VERSIONS = tuple(
+    version.replace("contract/", "manifest/") for version in SUPPORTED_SCHEMA_VERSIONS
+)
 EXPECTED_SKILL_COUNT = 13
 
 
@@ -40,14 +31,13 @@ def load_contract(path: Path | None = None, *, strict: bool = True) -> dict:
 
     strict=True（生产默认）：文件可读、顶层为对象、schema_version 受支持、
     恰好 13 个 skill；任一不满足抛 ContractError（消息与 gate 历史口径逐字一致）。
-    strict=False（runtime 容错档）：读取或解析失败降级返回 {"skills": []}，
-    不校验结构——编排状态机在契约缺失时宁可空派发也不崩溃。
+    strict=False 保留只读工具的容错模式，运行时按严格模式派发。
     """
     contract_path = Path(path) if path is not None else CONTRACT_PATH
     try:
         raw = contract_path.read_text(encoding="utf-8")
         registry = json.loads(raw)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         if not strict:
             return {"skills": []}
         raise ContractError(

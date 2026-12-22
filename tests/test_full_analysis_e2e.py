@@ -196,6 +196,11 @@ class FullAnalysisE2ETests(unittest.TestCase):
             lease = json.loads(leased.stdout)
             self.assertEqual(lease["status"], "LEASED")
             skill_id = lease["skill_id"]
+            spec = by_id[skill_id]
+            self.assertEqual(lease["report_guidance"], spec["report_guidance"])
+            self.assertIn(spec["report_guidance"], lease["methodology_text"])
+            self.assertEqual(lease["formal_path"], spec["artifact"]["formal_path"])
+            self.assertEqual(lease["fanout_required"], spec["roles"]["mode"] == "independent_then_integrator")
             attempt_dir = self.run_root / "evidence/attempts" / skill_id / lease["attempt_id"]
             attempt_dir.mkdir(parents=True, exist_ok=True)
             artifact = attempt_dir / "report.md"
@@ -234,6 +239,8 @@ class FullAnalysisE2ETests(unittest.TestCase):
             result_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
             submitted = self.cli("submit-result", "--run-root", self.run_root, "--registry", REGISTRY, "--result", result_path)
             self.assertEqual(submitted.returncode, 0, submitted.stdout + submitted.stderr)
+        queue = json.loads(self.cli("next-work", "--run-root", self.run_root).stdout)
+        self.assertTrue(queue["ready_for_summary"])
         summary_dir = self.run_root / "evidence/attempts/summary"
         summary_dir.mkdir(parents=True)
         summary_path = summary_dir / "summary.md"
@@ -261,6 +268,9 @@ class FullAnalysisE2ETests(unittest.TestCase):
         self.assertEqual(
             registered_summary.returncode, 0,
             registered_summary.stdout + registered_summary.stderr)
+        status = json.loads(self.cli("status", "--run-root", self.run_root).stdout)
+        self.assertEqual(status["progress"], {"raw_status": "RUNNING", "delivery": "已交付", "evaluation": "未评估"})
+        self.assertNotIn("progress", json.loads((self.run_root / "evidence/runtime-state.json").read_text()))
         audit = self.cli("audit", "--run-root", self.run_root, "--registry", REGISTRY)
         self.assertEqual(audit.returncode, 0, audit.stdout + audit.stderr)
         before_review = subprocess.run(
@@ -307,6 +317,8 @@ class FullAnalysisE2ETests(unittest.TestCase):
         self.assertEqual(finalized.returncode, 0, finalized.stdout + finalized.stderr)
         final_manifest = json.loads((self.run_root / "evidence/00-analysis-manifest.json").read_text())
         self.assertEqual(final_manifest["run"]["status"], "APPROVED")
+        status = json.loads(self.cli("status", "--run-root", self.run_root).stdout)
+        self.assertEqual(status["progress"]["evaluation"], "通过")
         receipt = json.loads(finalized.stdout.strip().splitlines()[-1])["research_draft"]
         self.assertEqual(receipt["status"], "draft", receipt)
         draft = json.loads((self.run_root / receipt["path"]).read_bytes())
@@ -327,6 +339,8 @@ class FullAnalysisE2ETests(unittest.TestCase):
         index_html = index_path.read_text(encoding="utf-8")
         self.assertIn("格力电器", index_html)
         self.assertIn("000651.SZ", index_html)
+        self.assertIn("已交付 · 评估通过", html)
+        self.assertIn("已交付 · 评估通过", index_html)
 
 
 if __name__ == "__main__":

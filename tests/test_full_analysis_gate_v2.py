@@ -209,17 +209,29 @@ class GateV2Tests(unittest.TestCase):
         self.assertTrue(rebuilt)
         self.assertTrue((company_base / "index.html").is_file())
 
+    def test_legacy_manifest_is_readable_but_unknown_versions_are_rejected(self):
+        self.init()
+        path = gate_module.manifest_path(self.run_root)
+        data = json.loads(path.read_text())
+        data["manifest_schema_version"] = "full-analysis-manifest/v2"
+        path.write_text(json.dumps(data))
+        self.assertEqual(gate_module.load_manifest(self.run_root), data)
+        data["manifest_schema_version"] = "unknown"
+        path.write_text(json.dumps(data))
+        with self.assertRaises(gate_module.GateError):
+            gate_module.load_manifest(self.run_root)
+
     def test_init_creates_canonical_manifest_and_uniform_intermediate_dirs(self):
         self.init()
         manifest_path = self.run_root / "evidence/00-analysis-manifest.json"
         self.assertTrue(manifest_path.is_file())
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(manifest["manifest_schema_version"], "full-analysis-manifest/v2")
+        self.assertEqual(manifest["manifest_schema_version"], json.loads(REGISTRY.read_text())["manifest_schema_version"])
         self.assertEqual(manifest["run"]["status"], "RUNNING")
         self.assertEqual(manifest["company"]["code"], "000651.SZ")
         self.assertEqual(len(manifest["skills"]), 13)
         self.assertTrue((self.run_root / "evidence/attempts").is_dir())
-        self.assertTrue((self.run_root / "evidence/work-packets").is_dir())
+        self.assertFalse((self.run_root / "evidence/work-packets").exists())
         self.assertTrue((self.run_root / "04-论文与组合").is_dir())
         self.assertFalse((self.run_root / "manifest.json").exists())
 

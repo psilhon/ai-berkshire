@@ -1,49 +1,15 @@
-# CONTEXT.md — AI Berkshire 领域文档
+# AI Berkshire 领域词汇表
 
-> 本文件是 berkshire 仓库的**领域词汇表（ubiquitous language）与约定**入口，供 Agent skills 与日常投研任务引用。
-> 由 `/domain-modeling` 按需扩展；当前为骨架版，术语随项目演进补充。
+| 术语 | 含义 |
+|---|---|
+| 四视角研究 | 分别从段永平、巴菲特、芒格、李录的视角形成初判，再比较分歧和共同盲点。 |
+| 技能 | WorkBuddy 读取的研究方法或编排说明。行业路由提供参考。 |
+| 工作单元 | 全量分析中的一项任务。同一份行业方法分别用于行业全景与精选两个单元。 |
+| 运行 | 对单个标的在指定截止日启动的一次全量分析，目录为 `run_root`。 |
+| 尝试 | 单元的一次派发。通过 Gate 后，报告才进入正式目录。 |
+| 交付 | 正式总结已登记，内容与登记记录一致。HTML 是可重新生成的展示件。 |
+| 评估 | 可选的结构审计和语义评审，由 `finalize` 检查是否准出。 |
+| 抽检 | 对一份报告中的数值取样并独立核对来源。 |
+| 复盘 | 将已登记的假设和到期后的实际披露对比。草稿不计入样本。 |
 
-## 领域概览
-
-本仓库是**运行在 WorkBuddy 上的价值投资研究 Skill 合集**（AI Berkshire）。WorkBuddy 是唯一支持的运行目标（ADR-0004）。
-核心是把巴菲特 / 芒格 / 段永平 / 李录的投研方法论，沉淀为可复用的研究 Skill 与金融严谨校验工具。
-
-## 词汇表（glossary）
-
-| 术语 | 含义 | 出处 / 约束 |
-|---|---|---|
-| 价值投资研究 | 以企业内在价值为核心的投研工作流 | 项目定位 |
-| 四大师框架 | 巴菲特 / 芒格 / 段永平 / 李录 的分析视角合集 | `README.md` 项目概述 |
-| 全量公司分析（full-company-analysis-workbuddy） | 单一公司端到端投研编排 + 验收体系（WorkBuddy 编排器，lean 模式；含启动/收口两个用户确认门） | `tools/full_analysis_contract.json` |
-| 单一目标 Skill 管线 | `skills/*.md` 为权威源，仓库内只生成 WorkBuddy 生产适配器（逐字节镜像） | `docs/adr/0004-single-target-workbuddy-pipeline.md` |
-| 金融严谨（financial rigor） | Decimal 精确计算、多源交叉验证、报告审计 | `tools/financial_rigor.py` / `tools/report_audit.py` |
-| ADR | 架构决策记录，存于 `docs/adr/` | `docs/adr/README.md` |
-
-## 约定
-
-- **数据截止日**：每次研究前先 `date` 确认今日，作为"最新"数据基线，并在报告头标注数据截止日。
-- **多源验证**：要求核验的财务数据须来自至少两个独立信源。
-- **精确算术**：市值 / 估值 / 交叉校验 / 情景分析用 `python3 tools/financial_rigor.py`（Decimal，无浮点漂移）。
-- **报告审计**：发布前 `python3 tools/report_audit.py` 抽检（准出 / 证据不足 / 打回三态）。
-- **低置信标注**：低置信结论、不完整数据、信源缺口须明确标注。
-- **隐私边界**：`local/` 仅本地、不入库（公开仓）。
-
-## 文件结构
-
-```
-/
-├── CONTEXT.md            ← 本文件（领域词汇表）
-├── AGENTS.md / SKILLS-GUIDE.md / README.md ← 行为与使用规范
-├── docs/adr/             ← 架构决策记录（见 docs/adr/README.md）
-├── docs/archive/         ← 已归档的计划与 v3.10 以前的发版记录
-├── skills/*.md           ← Skill 权威源（18 个：16 业务 + 1 编排 + 1 路由参考）
-├── workbuddy-skills/     ← WorkBuddy 生产适配器镜像（与权威源字节一致）
-├── tools/*.py            ← 金融校验 / 数据工具 / 全量分析编排链
-├── scripts/*.py          ← CLI 入口 / 同步 / 校验脚本
-├── tests/                ← 单元测试（check.sh 统一入口）
-└── local/                ← 研究产出（本地、不公开，含 reports/ Company/ IPO/）
-```
-
-## 使用词汇表
-
-当你的输出命名一个领域概念（issue 标题、重构提案、假设、测试名）时，使用本词汇表定义的术语，不要漂移到词汇表明确回避的同义词。
+[操作示例](docs/usage.md) · [研究规范](SKILLS-GUIDE.md) · [研究复盘](docs/research-review.md) · [架构决策](docs/adr/README.md)

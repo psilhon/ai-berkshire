@@ -29,6 +29,8 @@ import statistics
 import sys
 from pathlib import Path
 
+from substance import REPORTABLE_STATUSES, SUCCESS_TERMINAL_STATUSES as TERMINAL_STATUSES
+
 import run_store
 
 DEFAULT_REGISTRY = str(Path(__file__).resolve().parent / "full_analysis_contract.json")
@@ -49,9 +51,7 @@ DIVERGENCE_THIN_SHARE = 0.30       # 且贴线单元占比 ≥ 该值 → 批量
 COVERAGE_FLOOR = 0.50              # 覆盖率低于该值 → 执行完整性存疑
 TAIL_GAP_THRESHOLD = 8             # 尾部连续无提交事件单元 ≥ 该值 → 后半程疑似绕过提交
 # 参与"贴线/分化"统计的状态：只有真正产出报告的单元
-REPORTABLE_STATUSES = {"PASS", "PASS_WITH_LIMITATIONS"}
 # 终态（用于区分未完成的 PENDING/RUNNING/FAILED）
-TERMINAL_STATUSES = {"PASS", "PASS_WITH_LIMITATIONS", "NOT_APPLICABLE"}
 
 
 class DoctorError(Exception):

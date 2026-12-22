@@ -9,12 +9,12 @@
 
 ## 1. Gate 硬性门槛（不满足则 register-summary 拒绝）
 
-- 8 个一级标题一字不差（`#` 一级标题）：核心结论速览 / 主干①·投资分析 /
+- 8 个标题文字必须与 `tools/substance.py` 一致，展示时使用 `#` 或 `##`：核心结论速览 / 主干①·投资分析 /
   主干②·财报研读 / 主干③·行业分析 / 补充与参考 / 产物索引 / 数据截止日 / 仅供学习研究。
-- 「产物索引」逐行列出 13 条相对路径原文（Gate 逐条字符串匹配，不可改写）。
+- 「产物索引」逐行列出所有登记的正式产物相对路径原文（Gate 逐条字符串匹配，不可改写）。
 - 「数据截止日」含 `数据截止日：<as_of>`；「仅供学习研究」含"仅供学习研究，不构成投资建议"。
 - 字节 ≥ `SUMMARY_MIN_BYTES`（当前 2500）。
-- 缺失/失败单元必须如实说明（来自 mark-failed 记录），不得隐瞒。
+- 未完成或失败的单元阻止正式登记。先报告原因，再决定重试或停止。
 
 ## 2. 质量升级要求（本项目标准，高于 Gate 下限）
 
@@ -59,6 +59,6 @@
 ## 6. 相关代码与命令
 
 - 渲染器：`tools/full_analysis_html.py`（`_parse_sections` 支持 `#`/`##`；`_render_blocks` 支持 svg fence）。
-- 登记：`python3 scripts/full_analysis.py register-summary --run-root <abs> --summary <abs>`（**必须绝对路径**）。
+- 登记：`python3 scripts/full_analysis.py register-summary --run-root <abs> --summary <abs>`（建议用绝对路径，也可传相对运行目录的总结路径）。
 - 渲染：`python3 scripts/full_analysis.py render-html --run-root <abs>`。
 - 改渲染器后跑 `bash scripts/check.sh` 并读取真实退出码。

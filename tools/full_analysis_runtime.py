@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WorkBuddy 专用 Runtime：调度、重试和预算；不写正式业务 manifest（lean：无租约）。"""
+"""WorkBuddy 运行时负责按依赖派发、显式重试和预算。正式产物由 Gate 登记。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ TOOLS_DIR = Path(__file__).resolve().parent
 from full_analysis_contract import (  # noqa: E402
     CONTRACT_PATH,
     find_dep_cycle,
-    get_skill_or_none,
+    ContractError,
+    find_skill,
     load_contract,
 )
 DEFAULT_REGISTRY = CONTRACT_PATH
@@ -38,30 +39,12 @@ from run_layout import (  # noqa: E402
 # runtime 只保留"何时写、写什么策略"（状态机流转、预算扣减等）。
 import run_store  # noqa: E402
 import full_analysis_usage as usage
-LEASE_MINUTES = 20  # 扇出单元基础 TTL（按角色数倍增）
-NON_FANOUT_LEASE_MINUTES = 40  # 非扇出单元 TTL（宏景 run 实证：mgmt ~35min、ind-research ~25min）
-BACKOFF_SECONDS = (60, 180)
-RATE_LIMIT_COOLDOWN_SECONDS = 600
+from substance import SUCCESS_TERMINAL_STATUSES, SUBSTANTIVE_MIN_CHARS
+
 PARTIAL_REPORT = "PARTIAL_REPORT.md"
 SUMMARY_REPORT = "SUMMARY.md"
 TZ_SHANGHAI = timezone(timedelta(hours=8))
 
-# 反凑数刚性指令：随 methodology_text 一并注入执行 Agent，明确"深度优先于字数"。
-# 关键口径：payload 里的 min_bytes 是 Gate 的"拒收地板"（挡住空壳式坍塌），
-# 绝非写作目标——严禁 Agent 奔着字节数注水。深度由实质校验保证，字数不设目标。
-ANTI_PADDING_DIRECTIVE = """
-【质量自觉 · 反凑数】
-完整性 = 推理链完整 + 关键判断有数据/来源支撑 + 分歧被显式标记。
-严禁为凑篇幅复述标题、堆砌无信息表格、用"综上所述"式废话注水。
-一份短而精、解决核心问题的分析，远胜一份长而空、只在重述框架的分析。
-写透为止，不设字数上限。每个分析小节须有实质论证（数据、对比、推演），
-不得仅列标题或一句话带过；多视角 skill 必须显式呈现不同角色的分歧与交锋。
-
-【关于长度 · 必读】
-派发包里的 min_bytes 只是拒收地板——用来挡住空壳式坍塌报告，不是你要凑的写作目标。
-严禁奔着字节数写：数据写到位、推理写透即止，宁短勿水。
-真实有效的短报告永远优于注水的长报告；详略由问题本身决定，不由字数决定。
-"""
 AUTHORIZATION_DIRECTIVE = """
 【全量运行授权信封 · full-analysis-internal/v1】
 本次 run 的启动请求已满足下列内部步骤原本要求的重复确认：
@@ -76,106 +59,19 @@ AUTHORIZATION_DIRECTIVE = """
 遇到这些未授权动作时仍须停止并交回主上下文处理。
 """
 
-# 章节结构强制指令：防止 Agent 用 section_id 代替 heading、## 后紧跟 ### 导致正文为 0。
-STRUCTURE_DIRECTIVE = """
-【章节结构 · 强制】
-1. 报告中的 ## 标题必须逐字使用派发包 sections 数组中每个条目的 heading 字段值
-   （如「数据截止日」「直接来源」「核心结论」），严禁使用 section_id
-   （如 data_cutoff、sources_scope）。Gate 按 heading 精确匹配，
-   用 section_id 会导致章节匹配失败、整份报告被拒收。
-2. 每个 ## 章节下必须先有 ≥150 字的正文段落（数据、推理、结论），
-   然后再展开 ### 子节。严禁 ## 标题后紧跟 ### 子标题——
-   这会导致该章节被判定为「无正文」而不计入实质章节数，触发 Gate 拒收。
-3. 所有 required=true 的章节必须出现；缺失任一必需章节即被拒收。
-"""
-
-# 结构化证据强制指令：防止 Agent 只写报告正文、不提交 fact/source/calculation/judgment。
-EVIDENCE_DIRECTIVE = """
-【结构化证据 · 强制】
-除报告正文外，Result Bundle 必须包含以下结构化证据字段（写入 result.json）：
-- fact_updates: 关键事实数组，每条含 fact_id / field / value / source_ids
-- source_records: 数据来源数组，每条含 source_id / url / retrieved_at / source_type
-- calculation_requests: 估值/测算数组，每条含 calculation_id / operation / args
-- judgments: 关键判断数组，每条含 judgment_id / rule_id / conclusion / falsification
-- command_receipts: 工具调用回执数组，每条含 receipt_id / operation / status
-- capability_records: 能力可用性声明数组，每条含 capability / available
-上述字段必须存在；lean-v1 下数组可为空（报告才是唯一交付物，空账本合法，
-绝不合成 PLACEHOLDER 占位）。calculation_requests 只提交 operation 和 args，
-重放结果由 Audit Job 调用 financial_rigor.py 生成，Agent 不得自证计算结果。
-"""
-
-# Result Bundle v1 结构参考：注入 payload 供 Agent 理解字段语义与自检。
-# v3.4.13：本模板此前写作"将以下 JSON 写入 result.json"，与 canonical skill 的 E16
-# （禁止手写 result.json，必须走 mk_result_bundle.py）直接矛盾——Agent 照模板手写正是
-# 五粮液 run 四类 schema 返工的根因。现改为「生成器为唯一产出路径，模板仅供理解字段」。
-RESULT_BUNDLE_TEMPLATE = """
-【Result Bundle v1 · 结构参考（禁止手写，见下方生成命令）】
-⚠️ E16 强制：result.json 必须由确定性生成器产出，禁止手写 JSON。
-完成分析后执行（真实证据经 --extra-* 传入，机械字段由工具计算）：
-
-python3 scripts/mk_result_bundle.py \\
-  --run-root <run_root> --skill-id <skill_id> \\
-  --work-unit-id <work_unit_id> --attempt-id <attempt_id> \\
-  --report <attempt_dir>/report.md --status PASS \\
-  --extra-evidence <facts.json> --extra-sources <sources.json> \\
-  [--extra-calculations <calcs.json>] [--extra-judgments <judgments.json>] \\
-  [--extra-receipts <receipts.json>] [--extra-capabilities <caps.json>]
-
-生成器退出码 0 才代表 bundle 零占位、可提交；退出码 3 表示证据账本仍是
-PLACEHOLDER 结构地板（未做真实调研），Gate 会硬拒收，禁止 submit。
---extra-evidence 与 --extra-sources 必须同时提供（单边会直接失败退出 2）。
-
-下列结构仅供理解字段语义与自检，**不要照抄手写**：
-{
-  "schema_version": "result-schema/v1",
-  "run_id": "<派发包中的 run_id>",
-  "work_unit_id": "<派发包中的 work_unit_id>",
-  "attempt_id": "<派发包中的 attempt_id>",
-  "agent_job_id": "<可选；执行该单元的 agent job id，可空>",
-  "lease_nonce": "<可选；历史租约 nonce，可空>",
-  "skill_id": "<本 skill 的 skill_id>",
-  "role_id": null,
-  "status": "PASS",
-  "artifact_records": [
-    {
-      "artifact_id": "artifact.<skill_id>",
-      "path": "<attempt_dir 内的报告路径>",
-      "bytes": <文件字节数>,
-      "sha256": "<文件 SHA-256>",
-      "formal": false,
-      "accepted": false
-    }
-  ],
-  "fact_updates": [ ... ],
-  "source_records": [ ... ],
-  "calculation_requests": [ ... ],
-  "judgments": [ ... ],
-  "command_receipts": [ ... ],
-  "capability_records": [],
-  "limitations": [],
-  "pwl_candidates": [],
-  "not_applicable": null,
-  "started_at": "<ISO 8601 开始时间>",
-  "completed_at": "<ISO 8601 完成时间>",
-  "error": null
-}
-注意：
-- status 枚举值：PASS / PASS_WITH_LIMITATIONS / NOT_APPLICABLE / FAIL（不是 SUCCESS）
-- artifact_records 是数组（不是单个 artifact 对象）
-- path 必须指向 evidence/attempts/<skill_id>/<attempt_id>/ 下的文件
-- attempt 产物尚未被 Gate 晋级，formal / accepted 必须保持 false
-- NOT_APPLICABLE 时，not_applicable 改为：
-  {"predicate": "<contract applicability.predicate>",
-   "fact_id": "<证明谓词为假的 fact_id>",
-   "alternative": "<contract applicability.alternative 或 null>"}
-- command_receipts：PASS 回执**必须由 `scripts/run_evidence_command.py` 真实执行后签发**
-  （含 signature/exit_code/output_digest/executed_at/executor_version），不得手写——手写
-  argv/output 而无合法签名即被 Gate 拒收；未执行一律 UNAVAILABLE + reason，执行失败一律
-  FAIL + reason。`mk_result_bundle.py --extra-receipts` 只负责把执行器产出的回执原样并入
-  bundle，不代签。虚构 PASS 回执等同伪造证据，Gate 会按白名单、占位水印与签名校验拒收。
-- calculation_requests 只提交 operation 与 args，重放结果由 Audit Job 生成，Agent 不得自证。
-- 生成 result.json 后立即调用 submit-result；即使 submit-result 失败，
-  磁盘上的 result.json 可被 resume 的孤儿恢复机制接管
+# 派发只说明实际操作。报告结构由当前单元的 report_guidance 决定，字段由生成器校验。
+SUBMISSION_DIRECTIVE = f"""
+【全量分析移交】
+按本单元的 report_guidance 组织自然章节。标明数据截止日、直接来源和仅供学习研究。
+用数据、对比和推理支撑结论，不堆字数。实质章节按每节至少 {SUBSTANTIVE_MIN_CHARS} 字判断，
+数量见 min_substantive_sections。多角色单元必须呈现分歧和交锋。
+仅写入本次 attempt 目录。报告通过 self-check 后，执行：
+python3 scripts/mk_result_bundle.py --run-root <run_root> --skill-id <skill_id> --work-unit-id <work_unit_id> --attempt-id <attempt_id> --report <attempt_dir>/report.md --status PASS
+按真实结果选择状态。lean-v1 下数组可为空，有事实时成对提供 --extra-evidence 与 --extra-sources。
+不适用时按生成器要求提供判定事实及来源。工具回执由 scripts/run_evidence_command.py 签发，禁止伪造。
+result.json 由生成器生成，禁止手写。字段示例为 "capability_records": []、"not_applicable": null，
+晋级前 "formal": false、"accepted": false。仅在生成器退出码为 0 时 submit-result。
+失败时报告原因，修正后重试或显式 mark-failed，不自动重派。
 """
 
 
@@ -324,11 +220,6 @@ def _active_units(state: dict) -> list[dict]:
     return [unit for unit in state["work_units"] if unit.get("status") in {"LEASED", "RUNNING"}]
 
 
-def _load_registry() -> dict:
-    """容错档：委托 Contract 深模块（strict=False），读取失败降级为空表。"""
-    return load_contract(strict=False)
-
-
 # 依赖图单一所有者：contract depends_on → 拓扑依赖图 → depends_on 门禁（next_work）。
 # 这两个纯函数是依赖图的单一所有者，gate.cmd_init（持久化）与
 # check-full-analysis-contract.py（校验环）均复用，避免多处各自解析漂移。
@@ -372,7 +263,7 @@ def detect_dependency_cycle(graph: dict) -> list | None:
 def next_work(run_root: Path, *, methodology_mode: str = "full") -> dict:
     """领取下一个可派发 work unit（lean：无租约、无波次白名单）。
 
-    依赖由 depends_on 拓扑门禁决定就绪性；并发上限内连续租出多个就绪单元。
+    依赖由 depends_on 拓扑门禁决定就绪性；并发上限内可连续领取多个就绪单元。
     """
     with runtime_lock(run_root):
         return _next_work_locked(run_root, methodology_mode)
@@ -381,17 +272,12 @@ def next_work(run_root: Path, *, methodology_mode: str = "full") -> dict:
 def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
     state = load_state(run_root)
     budget = state["budget"]
-    if budget["used"] >= budget["hard_max"]:
-        render_partial(run_root, "JOB_LIMIT")
-        raise RuntimeErrorState(f"硬预算已达 {budget['hard_max']}，停止新派发")
     cooldown = parse_time(state["concurrency"].get("cooldown_until"))
     if cooldown and cooldown > now():
-        return {"status": "NO_WORK", "reason": "RATE_LIMIT_COOLDOWN", "cooldown_until": iso(cooldown)}
-    # lean（v3.7+）：不再自动回收过期租约（watchdog 跨回合失效且无收效），
-    # 失败/卡死由编排器显式 mark_failed 判定并声明。
+        return {"status": "NO_WORK", "reason": "RATE_LIMIT_COOLDOWN", "ready_for_summary": False, "cooldown_until": iso(cooldown)}
     active = _active_units(state)
     if len(active) >= state["concurrency"]["max"]:
-        return {"status": "NO_WORK", "reason": "CONCURRENCY_LIMIT"}
+        return {"status": "NO_WORK", "reason": "CONCURRENCY_LIMIT", "ready_for_summary": False}
     # 依赖门禁：只有 depends_on 全 DONE 的单元才就绪可派发；FAILED 依赖不放行。
     done_skills = {u["skill_id"] for u in state["work_units"] if u["status"] == "DONE"}
     candidates = []
@@ -411,52 +297,60 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
             continue
         candidates.append(unit)
     if not candidates:
-        waiting = any(u["status"] in {"PENDING", "RETRY_WAIT"} for u in state["work_units"])
-        reason = "DEPENDENCIES_PENDING" if waiting else "QUEUE_EMPTY"
-        return {"status": "NO_WORK", "reason": reason}
+        units = state["work_units"]
+        failed = [u["skill_id"] for u in units if u["status"] == "FAILED"]
+        pending = [u["skill_id"] for u in units if u["status"] in {"PENDING", "RETRY_WAIT"}]
+        if pending:
+            reason = "DEPENDENCIES_PENDING"
+        elif active:
+            reason = "IN_PROGRESS"
+        elif failed:
+            reason = "FAILED_UNITS"
+        else:
+            reason = "QUEUE_EMPTY"
+        return {"status": "NO_WORK", "reason": reason, "failed": failed, "pending": pending,
+                "active": [u["skill_id"] for u in active],
+                "ready_for_summary": bool(units) and all(u["status"] == "DONE" for u in units)}
+    if budget["used"] >= budget["hard_max"]:
+        render_partial(run_root, "JOB_LIMIT")
+        raise RuntimeErrorState(f"硬预算已达 {budget['hard_max']}，停止新派发")
     unit = candidates[0]
-    # 注入 skill 方法论，避免执行 Agent 退化为单遍写大纲（根因修复）。
-    registry = _load_registry()
-    skill = get_skill_or_none(registry, unit["skill_id"])
+    # 先读取方法论再更新状态。缺少契约或正文时不能把任务留在已派发状态。
+    try:
+        registry = load_contract(Path(state.get("registry_path") or DEFAULT_REGISTRY))
+        skill = find_skill(registry, unit["skill_id"])
+        spec = skill["spec_source"]
+        spec_text = (TOOLS_DIR.parent / spec).read_text(encoding="utf-8")
+    except (ContractError, KeyError, OSError, UnicodeError) as exc:
+        raise RuntimeErrorState(f"无法派发 {unit['skill_id']}：{exc}", code=2) from exc
+    if not spec_text.strip() or not skill.get("report_guidance"):
+        raise RuntimeErrorState(f"{unit['skill_id']} 缺少方法论或报告指引", code=2)
+    authorization = state.get("authorization") or registry["authorization_profile"]
+    guidance = skill["report_guidance"]
+    methodology_text = AUTHORIZATION_DIRECTIVE.format(run_root=Path(run_root))
+    methodology_text += f"\n【本次报告范围】{guidance}\n"
+    methodology_ref = methodology_sha256 = None
+    if methodology_mode == "ref":
+        methodology_ref = spec
+        methodology_sha256 = hashlib.sha256(spec_text.encode("utf-8")).hexdigest()
+    else:
+        methodology_text += spec_text + SUBMISSION_DIRECTIVE
+    roles = skill["roles"]
     attempt = unit["attempts"] + 1
     attempt_id = f"attempt-{unit['work_unit_id']}-{attempt}"
     unit.update({"status": "LEASED", "attempts": attempt})
+    budget["used"] += 1
+    state["concurrency"]["current"] = len(active) + 1
     save_state(run_root, state)
     event(run_root, "work_leased", work_unit_id=unit["work_unit_id"], attempt_id=attempt_id)
-    authorization = (
-        state.get("authorization")
-        or registry.get("authorization_profile")
-        or {}
-    )
-    methodology_text = ""
-    methodology_ref = None
-    methodology_sha256 = None
-    if skill:
-        spec = skill.get("spec_source")
-        if spec:
-            spec_path = TOOLS_DIR.parent / spec
-            if spec_path.is_file():
-                spec_text = spec_path.read_text(encoding="utf-8")
-                if methodology_mode == "ref":
-                    methodology_ref = spec
-                    methodology_sha256 = hashlib.sha256(spec_text.encode("utf-8")).hexdigest()
-                    methodology_text = AUTHORIZATION_DIRECTIVE.format(run_root=Path(run_root))
-                else:
-                    methodology_text = (
-                        AUTHORIZATION_DIRECTIVE.format(run_root=Path(run_root))
-                        + spec_text
-                        + ANTI_PADDING_DIRECTIVE
-                        + STRUCTURE_DIRECTIVE
-                        + EVIDENCE_DIRECTIVE
-                        + RESULT_BUNDLE_TEMPLATE
-                    )
-    roles = skill.get("roles", {}) if skill else {}
     return {
         "status": "LEASED",
         "work_unit_id": unit["work_unit_id"],
         "skill_id": unit["skill_id"],
         "attempt_id": attempt_id,
-        "methodology_path": skill.get("spec_source") if skill else None,
+        "methodology_path": spec,
+        "report_guidance": guidance,
+        "formal_path": skill["artifact"]["formal_path"],
         "methodology_text": methodology_text,
         "methodology_ref": methodology_ref,
         "methodology_sha256": methodology_sha256,
@@ -468,8 +362,8 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
             "min_bytes 仅是拒收地板，不是写作目标；数据写到位、推理写透即止，"
             "宁短勿水。深度由实质校验保证，详略由问题本身决定。"
         ),
-        "skill_type": skill.get("skill_type") if skill else None,
-        "min_substantive_sections": skill.get("min_substantive_sections") if skill else None,
+        "skill_type": skill.get("skill_type"),
+        "min_substantive_sections": skill.get("min_substantive_sections"),
         "roles": roles,
         "fanout_required": bool(roles.get("mode") == "independent_then_integrator"),
         # rework 重置的单元带可复用基准 attempt，编排器按此复用 report/role-memo/raw
@@ -485,13 +379,12 @@ def _unit(state: dict, work_unit_id: str) -> dict:
     raise RuntimeErrorState(f"未知 work_unit_id: {work_unit_id}")
 
 
-def _validate_result_lease(state: dict, bundle: dict, *, allow_expired: bool = False) -> dict:
+def _validate_result_lease(state: dict, bundle: dict) -> dict:
     """在 Gate 产生任何副作用前，将 Result Bundle 绑定到当前活动单元。
 
     lean（v3.7+）：已无租约身份机（无 nonce / 无 expiry / 无 agent_job_id）。
     仅校验 Result Bundle 与当前单元的强身份一致：run_id / work_unit_id /
     skill_id / attempt_id（attempt_id 由 `attempt-{work_unit_id}-{attempts}` 派生）。
-    allow_expired 保留为兼容参数（无过期概念，恒忽略）。
     """
     if bundle.get("run_id") != state.get("run_id"):
         raise RuntimeErrorState("Result Bundle run_id 与 Runtime 不匹配")
@@ -511,33 +404,19 @@ def _validate_result_lease(state: dict, bundle: dict, *, allow_expired: bool = F
     return unit
 
 
-def _accept_result(
-    run_root: Path,
-    registry: Path,
-    result: Path,
-    *,
-    state: dict | None = None,
-    allow_expired: bool = False,
-    event_kind: str = "result_submitted",
-) -> dict:
+def _accept_result(run_root: Path, registry: Path, result: Path) -> dict:
     bundle = json.loads(result.read_text(encoding="utf-8"))
-    current_state = state if state is not None else load_state(run_root)
-    unit = _validate_result_lease(current_state, bundle, allow_expired=allow_expired)
-    # 2026-08-30 架构评审候选②：原先 spawn 子进程环回 `full_analysis_gate.py
-    # ingest-result` 靠 stdout 文本回传——同一事务拆两进程、以打印代返回。
-    # 现改为进程内调用 gate.ingest_result（gate 顶层 import runtime，此处
-    # 延迟 import 避免环），返回结构化 receipt。
-    # GateError 保持与原行为一致的向外传播（原为 RuntimeErrorState(stdoud+stderr)）。
+    current_state = load_state(run_root)
+    unit = _validate_result_lease(current_state, bundle)
     import full_analysis_gate as gate_mod  # 延迟 import：gate 顶层已 import 本模块
     try:
         receipt = gate_mod.ingest_result(run_root, registry, result)
     except gate_mod.GateError as exc:
         raise RuntimeErrorState(str(exc)) from exc
-    unit["status"] = "DONE" if bundle["status"] in {"PASS", "PASS_WITH_LIMITATIONS", "NOT_APPLICABLE"} else "FAILED"
-    current_state["concurrency"]["current"] = max(
-        0, current_state["concurrency"].get("current", 0) - 1)
+    unit["status"] = "DONE" if bundle["status"] in SUCCESS_TERMINAL_STATUSES else "FAILED"
+    current_state["concurrency"]["current"] = len(_active_units(current_state))
     save_state(run_root, current_state)
-    event(run_root, event_kind, work_unit_id=unit["work_unit_id"],
+    event(run_root, "result_submitted", work_unit_id=unit["work_unit_id"],
           attempt_id=bundle["attempt_id"], status=unit["status"])
     return {"status": unit["status"], "gate": json.dumps(receipt, ensure_ascii=False)}
 
@@ -568,9 +447,8 @@ def mark_failed(run_root: Path, skill_id: str, reason: str, *, retry: bool = Fal
     """声明一个单元失败（lean 模式核心：允许失败，必须显式声明）。
 
     - retry=False：将该单元置 FAILED 并记录 reason；依赖它的下游保持阻塞，
-      由编排器在终稿中声明缺口。
-    - retry=True：重新置 PENDING（attempts+1），供编排器重新派发。
-    不自动回收租约——失败由编排器显式判定并声明，避免静默卡死无人发现。
+      由编排器报告缺口并暂停收口。
+    - retry=True：重新置 PENDING（下次成功派发才计次），供编排器重新派发。
     """
     with runtime_lock(run_root):
         state = load_state(run_root)
@@ -579,11 +457,15 @@ def mark_failed(run_root: Path, skill_id: str, reason: str, *, retry: bool = Fal
             raise RuntimeErrorState(f"未知 skill_id: {skill_id}")
         if retry:
             unit["status"] = "PENDING"
-            unit["attempts"] = unit.get("attempts", 0) + 1
+            # 次数只在实际派发时递增，避免重排时跳号。
+            unit.pop("failure", None)
+            unit.pop("next_retry_at", None)
+            state["concurrency"]["current"] = len(_active_units(state))
             event(run_root, "unit_retried", skill_id=skill_id, attempts=unit["attempts"])
             save_state(run_root, state)
             return {"status": "RETRIED", "skill_id": skill_id}
         unit["status"] = "FAILED"
+        state["concurrency"]["current"] = len(_active_units(state))
         unit["failure"] = {"reason": reason, "declared_at": iso(now())}
         event(run_root, "unit_failed", skill_id=skill_id, reason=reason)
         save_state(run_root, state)

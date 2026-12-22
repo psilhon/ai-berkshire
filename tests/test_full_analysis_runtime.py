@@ -133,7 +133,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("run_root", methodology)
         self.assertIn("不得据此执行 push、PR、publish、send", methodology)
 
-    def test_next_work_injects_complete_result_bundle_template(self):
+    def test_next_work_injects_current_submission_rules(self):
         self.start()
         payload = json.loads(
             self.cli("next-work", "--run-root", self.run_root).stdout)
@@ -146,6 +146,9 @@ class RuntimeTests(unittest.TestCase):
         # lean-v1：证据指令注入的是"数组可为空、绝不合成 PLACEHOLDER"口径，
         # 不再引导 Agent 依赖契约已移除的 evidence_rules 键。
         self.assertIn("lean-v1 下数组可为空", methodology)
+        self.assertIn("mk_result_bundle.py", methodology)
+        for obsolete in ("job-started", "heartbeat", "record-failure", "lease_nonce"):
+            self.assertNotIn(obsolete, methodology)
         self.assertNotIn("evidence_rules 为准", methodology)
 
     def _set_unit_done(self, skill_id):
@@ -448,9 +451,43 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(nothing["status"], "NO_WORK")
         self.assertEqual(nothing["reason"], "DEPENDENCIES_PENDING")
+        self.assertFalse(nothing["ready_for_summary"])
+        self.assertEqual(nothing["failed"], [leased["skill_id"]])
+        status = json.loads(self.cli("status", "--run-root", self.run_root).stdout)
+        self.assertEqual(status["progress"]["delivery"], "部分完成")
+
+    def test_no_work_never_closes_while_last_unit_is_active_or_failed(self):
+        self.start()
+        state = self.state()
+        for unit in state["work_units"][:-1]:
+            unit["status"] = "DONE"
+        (self.run_root / "evidence/runtime-state.json").write_text(json.dumps(state))
+        last = self.lease_only()
+        waiting = self.lease_only()
+        self.assertEqual(waiting["reason"], "IN_PROGRESS")
+        self.assertFalse(waiting["ready_for_summary"])
+        self.cli("mark-failed", "--run-root", self.run_root,
+                 "--skill-id", last["skill_id"], "--reason", "timeout")
+        blocked = self.lease_only()
+        self.assertEqual(blocked["reason"], "FAILED_UNITS")
+        self.assertFalse(blocked["ready_for_summary"])
+
+    def test_missing_spec_does_not_consume_an_attempt_or_budget(self):
+        custom = self.root / "contract.json"
+        contract = json.loads(REGISTRY.read_text())
+        contract["skills"][0]["spec_source"] = "skills/missing.md"
+        custom.write_text(json.dumps(contract))
+        run = self.cli("start", "--registry", custom, "--company", "示例", "--code", "000651.SZ",
+                       "--as-of", "2026-07-23", "--run-root", self.run_root)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        before = self.state()
+        result = self.cli("next-work", "--run-root", self.run_root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("无法派发", result.stdout + result.stderr)
+        self.assertEqual(before, self.state())
 
     def test_mark_failed_with_retry_requeues_unit_for_redispatch(self):
-        # --retry 是显式重排一次（不置 FAILED），attempts 自增以保留重试痕迹。
+        # 重排只改状态，再次派发时计次。
         self.start()
         leased = self.lease_only()
 
@@ -463,12 +500,15 @@ class RuntimeTests(unittest.TestCase):
         unit = next(x for x in self.state()["work_units"]
                     if x["work_unit_id"] == leased["work_unit_id"])
         self.assertEqual(unit["status"], "PENDING")
-        self.assertEqual(unit["attempts"], 2)
+        self.assertEqual(unit["attempts"], 1)
+        self.assertEqual(self.state()["concurrency"]["current"], 0)
         self.assertNotIn("lease", unit)
         re_leased = json.loads(self.cli("next-work", "--run-root", self.run_root).stdout)
         self.assertEqual(re_leased["status"], "LEASED")
         self.assertEqual(re_leased["work_unit_id"], leased["work_unit_id"])
-        self.assertNotEqual(re_leased["attempt_id"], leased["attempt_id"])
+        self.assertEqual(re_leased["attempt_id"], f"attempt-{unit['work_unit_id']}-2")
+        self.assertEqual(self.state()["budget"]["used"], 3)
+        self.assertEqual(self.state()["concurrency"]["current"], 1)
 
     def test_mark_failed_rejects_unknown_skill(self):
         self.start()
@@ -487,6 +527,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(leased["methodology_ref"])
         self.assertEqual(len(leased["methodology_sha256"]), 64)
         ref_text = leased.get("methodology_text") or ""
+        self.assertIn(leased["report_guidance"], ref_text)
         spec = Path(REPO) / leased["methodology_ref"]
         self.assertTrue(spec.is_file(), f"methodology_ref 应指向真实 spec: {spec}")
         full = spec.read_text(encoding="utf-8")

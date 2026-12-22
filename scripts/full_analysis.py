@@ -18,6 +18,7 @@ import full_analysis_doctor as doctor  # noqa: E402
 import full_analysis_review as review  # noqa: E402
 import full_analysis_benchmark as benchmark  # noqa: E402
 # run 目录布局（2026-08-30 架构评审候选②）：attempts 路径不再本地硬编码
+from full_analysis_status import progress  # noqa: E402
 from run_layout import ATTEMPTS_REL  # noqa: E402
 
 
@@ -59,8 +60,7 @@ def parser() -> argparse.ArgumentParser:
     start.add_argument("--allow-stale", action="store_true",
                        help="跳过 E1 版本门禁（HEAD 落后最新 tag，或无 git/tag/命令异常导致不可判定时仍启动；"
                             "仅在人工确认目标版本无误后使用）")
-    for name in ("status",):
-        cmd = sub.add_parser(name, help=f"{name} 运行"); cmd.add_argument("--run-root", required=True)
+    sub.add_parser("status", help="查看交付、评估和单元进度").add_argument("--run-root", required=True)
     sub.add_parser("usage", help="查看本次运行已登记的耗时、Token 和费用").add_argument("--run-root", required=True)
     cleanup = sub.add_parser("cleanup", help="只读清理预览")
     cleanup.add_argument("--run-root", required=True); cleanup.add_argument("--dry-run", action="store_true")
@@ -78,11 +78,9 @@ def parser() -> argparse.ArgumentParser:
     elog.add_argument("--run-root", required=True)
     elog.add_argument("--kind", required=True, choices=["human_review", "manual_rework", "doctor_checkpoint"])
     elog.add_argument("--note", default="", help="复核结论/说明文本")
-    for name in ("next-work",):
-        cmd = sub.add_parser(name, help=argparse.SUPPRESS); cmd.add_argument("--run-root", required=True)
-        cmd.add_argument("--methodology-mode", default="full", choices=["full", "ref"])
-    # lean 模式（v3.7）：移除租约 watchdog（sweep）——失败由编排器显式 mark-failed 判定并声明，
-    # 不再依赖常驻进程自动回收。保留 mark-failed 作为失败声明的唯一入口。
+    cmd = sub.add_parser("next-work", help=argparse.SUPPRESS)
+    cmd.add_argument("--run-root", required=True)
+    cmd.add_argument("--methodology-mode", default="full", choices=["full", "ref"])
     mf = sub.add_parser("mark-failed", help=argparse.SUPPRESS)
     mf.add_argument("--run-root", required=True)
     mf.add_argument("--skill-id", required=True)
@@ -90,7 +88,7 @@ def parser() -> argparse.ArgumentParser:
     mf.add_argument("--retry", action="store_true", help="不置 FAILED，改为重新置 PENDING 供重派")
     aud = sub.add_parser("audit", help=argparse.SUPPRESS)
     aud.add_argument("--run-root", required=True); aud.add_argument("--registry", default=gate.DEFAULT_REGISTRY)
-    fin = sub.add_parser("finalize", help=argparse.SUPPRESS)
+    fin = sub.add_parser("finalize", help="核验正式产物、审计和语义评审结果")
     fin.add_argument("--run-root", required=True); fin.add_argument("--registry", default=gate.DEFAULT_REGISTRY)
     usage = sub.add_parser("record-usage", help=argparse.SUPPRESS)
     usage.add_argument("--run-root", required=True)
@@ -128,13 +126,13 @@ def parser() -> argparse.ArgumentParser:
     # P2 语义评审层
     rev = sub.add_parser("review", help="语义评审（prepare/ingest/summarize）")
     rev_sub = rev.add_subparsers(dest="review_command", required=True)
-    rev_prep = rev_sub.add_parser("prepare", help=argparse.SUPPRESS)
+    rev_prep = rev_sub.add_parser("prepare", help="生成独立评审材料")
     rev_prep.add_argument("--run-root", required=True); rev_prep.add_argument("--registry", default=gate.DEFAULT_REGISTRY)
     rev_prep.add_argument("--scope", default=None)
     rev_prep.add_argument("--payload-mode", default="compact", choices=["compact", "full"])
-    rev_ing = rev_sub.add_parser("ingest", help=argparse.SUPPRESS)
+    rev_ing = rev_sub.add_parser("ingest", help="登记单项评审结果")
     rev_ing.add_argument("--run-root", required=True); rev_ing.add_argument("--review", required=True)
-    rev_sum = rev_sub.add_parser("summarize", help=argparse.SUPPRESS)
+    rev_sum = rev_sub.add_parser("summarize", help="汇总各项评审结果")
     rev_sum.add_argument("--run-root", required=True)
     rev_fix = rev_sub.add_parser("fix-list", help="导出评审 finding 源头修复清单（E13）")
     rev_fix.add_argument("--run-root", required=True)
@@ -168,7 +166,11 @@ def main(argv=None) -> int:
         if args.command == "usage":
             emit(runtime.usage_summary(root))
             return 0
-        if args.command == "status": emit(runtime.load_state(root)); return 0
+        if args.command == "status":
+            state = runtime.load_state(root)
+            state["progress"] = progress(root, gate.load_manifest(root), state=state)
+            emit(state)
+            return 0
         if args.command == "cleanup":
             if not args.dry_run:
                 raise runtime.RuntimeErrorState("cleanup 仅支持 --dry-run；删除须由用户逐项授权")

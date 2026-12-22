@@ -21,7 +21,8 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from full_analysis_snapshot import analysis_snapshot
+from full_analysis_snapshot import analysis_snapshot, sha256_file
+from full_analysis_status import progress, progress_label, summary_issue
 from financial_rigor import preflight_diagnose_params
 from evidence_receipt import (
     ensure_signing_secret, load_journal, load_run_id, load_run_started_at,
@@ -46,6 +47,7 @@ from substance import (  # noqa: E402,F401
     NA_REQUIRED_HEADINGS,
     NAMED_DISSENT_DEFAULT,
     PWL_ALLOWLIST,
+    REPORTABLE_STATUSES,
     RESULT_STATUSES,
     ROLE_NAME_MAP,
     SUBSTANTIVE_MIN_CHARS,
@@ -61,7 +63,7 @@ RESULT_SCHEMA_PATH = TOOLS_DIR / "full_analysis_result_schema.json"
 # 此前 5 处字面量散布 gate / mk_result_bundle / scripts 三模块。
 # gate 保留 re-export 以兼容既有 import。
 from run_layout import (  # noqa: E402,F401
-    ATTEMPTS_REL,
+    ATTEMPTS_REL, AUDIT_RESULT_REL, LOCK_REL, REVIEW_INDEX_REL, REVIEW_SUMMARY_REL,
     EVIDENCE_REL,
     EVENTS_REL,
     MANIFEST_REL,
@@ -205,14 +207,6 @@ def _git_stale_check() -> dict:
                 "detail": f"版本检测异常跳过: {exc}"}
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def load_json(path: Path, label: str) -> dict:
     try:
         value = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -240,8 +234,8 @@ def load_manifest(run_root: Path) -> dict:
         manifest = run_store.load_manifest(run_root)
     except run_store.RunStoreError as exc:
         raise GateError(str(exc), exc.code) from exc
-    if manifest.get("manifest_schema_version") != "full-analysis-manifest/v2":
-        raise GateError("只接受 full-analysis-manifest/v2 manifest", 2)
+    if manifest.get("manifest_schema_version") not in contract_mod.SUPPORTED_MANIFEST_VERSIONS:
+        raise GateError("不支持的 manifest_schema_version", 2)
     return manifest
 
 
@@ -369,7 +363,7 @@ def _admit_artifact_checks(bundle: dict, run_root: Path, skill: dict, status: st
     actual_bytes = source.stat().st_size
     if actual_bytes != rec.get("bytes") or sha256_file(source) != rec.get("sha256"):
         errs.append(f"artifact bytes/sha256 与 Result Bundle 不一致: {rel}")
-    if status in {"PASS", "PASS_WITH_LIMITATIONS"}:
+    if status in REPORTABLE_STATUSES:
         min_bytes = skill["artifact"].get("min_bytes", 0)
     elif status == "NOT_APPLICABLE":
         min_bytes = NA_MIN_BYTES
@@ -381,7 +375,7 @@ def _admit_artifact_checks(bundle: dict, run_root: Path, skill: dict, status: st
         txt = source.read_text(encoding="utf-8")
     except Exception:
         txt = ""
-    if status in {"PASS", "PASS_WITH_LIMITATIONS"}:
+    if status in REPORTABLE_STATUSES:
         roles = skill.get("roles") or {}
         if roles.get("mode") == "independent_then_integrator":
             attempt_dir = source.parent
@@ -465,7 +459,7 @@ def admit_bundle(bundle: dict, run_root: Path, registry: dict, *,
         errs.append("artifact_records 必须为数组")
     else:
         expected = skill["artifact"].get("artifact_id", f"artifact.{skill['skill_id']}")
-        if status in {"PASS", "PASS_WITH_LIMITATIONS"}:
+        if status in REPORTABLE_STATUSES:
             if len(bundle["artifact_records"]) != 1:
                 errs.append(f"{skill['skill_id']} 必须恰好提交 1 个正式 artifact")
             elif bundle["artifact_records"][0].get("artifact_id") != expected:
@@ -484,7 +478,7 @@ def admit_bundle(bundle: dict, run_root: Path, registry: dict, *,
                 errs.append(str(exc))
         elif bundle.get("not_applicable") is not None:
             errs.append("非 NOT_APPLICABLE 状态不得携带 not_applicable")
-    if status in {"PASS", "PASS_WITH_LIMITATIONS"}:
+    if status in REPORTABLE_STATUSES:
         errs += _precheck_calculation_params(bundle) or []
         errs += _precheck_command_receipts(bundle, skill, run_root) or []
         errs += _precheck_placeholder_evidence(bundle) or []
@@ -731,6 +725,8 @@ def cmd_init(args: argparse.Namespace) -> int:
             raise GateError(
                 f"E1 版本门禁：{reason}{hint}；"
                 f"确认目标版本无误可用 --allow-stale 覆盖", 2)
+    if registry.get("manifest_schema_version") not in contract_mod.SUPPORTED_MANIFEST_VERSIONS:
+        raise GateError("不支持的 manifest_schema_version", 2)
     root = Path(args.run_root) if args.run_root else build_run_root(Path(args.repo_root), args.code, args.company)
     if root.exists() and any(root.iterdir()):
         raise GateError(f"run_root 已存在且非空: {root}", 2)
@@ -738,13 +734,11 @@ def cmd_init(args: argparse.Namespace) -> int:
     stage_dirs = list(registry["stage_dirs"].values())
     for rel in stage_dirs + ["06-负向验收"]:
         (root / rel).mkdir(parents=True, exist_ok=True)
-    for rel in ["evidence/attempts", "evidence/work-packets", "evidence/snapshots",
-                "evidence/preflight", "evidence/commands", "evidence/sources",
-                "evidence/audit", "evidence/locks"]:
+    for rel in (ATTEMPTS_REL, AUDIT_RESULT_REL.parent, LOCK_REL.parent):
         (root / rel).mkdir(parents=True, exist_ok=True)
     run_id = "run-" + hashlib.sha256(str(root).encode()).hexdigest()[:16]
     manifest = {
-        "manifest_schema_version": "full-analysis-manifest/v2",
+        "manifest_schema_version": registry["manifest_schema_version"],
         "contract": {"schema_version": registry["schema_version"],
                       "result_schema_version": registry.get("result_schema_version", "result-schema/v1"),
                       "registry_sha256": sha256_file(Path(args.registry)),
@@ -762,14 +756,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         "capabilities": {}, "events": [], "delivery": {"summary": None},
     }
     run_store.write_manifest(root, manifest)
-    # v3.4.10：normal_target 唯一机器真源 = 2 × 契约单元数 + 1（13 单元 → 27）：
-    # preflight（1，计入 used 一次）+ 全员一次成功（13）+ 一轮全员返工余量（13）。
-    # 口径与 runtime 的 used 计数严格对齐（used 在 preflight 与每次 job-started 各 +1），
-    # 仅作编排器启动时的版本错配核对信号，无运行时阻断逻辑——派发阻断由
-    # stop_dispatch_at（软停非 core）与 hard_max（硬停全部）承担。
-    # 历史口径：v3.4.9 前为 2N（26），漏计 preflight 导致与 used 实际计数差 1。
+    # 一次预检、每个单元首次派发和一轮返工余量。
     budget_normal_target = 2 * len(registry["skills"]) + 1
+    registry_path = Path(args.registry).resolve()
     run_store.write_runtime_state(root, {
+        **({"registry_path": str(registry_path)} if registry_path != DEFAULT_REGISTRY else {}),
         "state_version": run_store.STATE_VERSION,
         "run_id": run_id,
         "budget": {
@@ -783,8 +774,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "work_units": [{
             "work_unit_id": f"wu-{item['skill_id']}", "skill_id": item["skill_id"],
             "core": item["core"],
-            "status": "PENDING", "attempts": 0, "max_attempts": 3,
-            "next_retry_at": None,
+            "status": "PENDING", "attempts": 0,
             "depends_on": dep_graph.get(item["skill_id"], []),
         } for item in registry["skills"]],
     })
@@ -1005,7 +995,7 @@ def ingest_result(run_root: Path, registry: Path | None = None, result: Path | N
             + "\n".join(errs))
     skill = find_skill(registry, bundle["skill_id"])
 
-    accepted_status = bundle["status"] in {"PASS", "PASS_WITH_LIMITATIONS"}
+    accepted_status = bundle["status"] in REPORTABLE_STATUSES
 
     # ===== 阶段一：只读校验（全部通过后才晋级；被拒 attempt 绝不触碰正式文件）=====
     prepared: list[tuple[Path, Path, Path, dict]] = []  # (source, formal, formal_rel, record)
@@ -1234,27 +1224,8 @@ def _verify_formal_artifacts(root: Path, manifest: dict) -> list[dict]:
                 "reason": "role_sha256_mismatch",
             })
     summary = (manifest.get("delivery") or {}).get("summary")
-    if summary:
-        rel = summary.get("path", "")
-        fp = root / rel
-        if not fp.is_file() or fp.is_symlink():
-            corrupt.append({
-                "skill_id": "delivery-summary",
-                "path": rel,
-                "reason": "summary_missing",
-            })
-        elif fp.stat().st_size != summary.get("bytes"):
-            corrupt.append({
-                "skill_id": "delivery-summary",
-                "path": rel,
-                "reason": "summary_size_mismatch",
-            })
-        elif sha256_file(fp) != summary.get("sha256"):
-            corrupt.append({
-                "skill_id": "delivery-summary",
-                "path": rel,
-                "reason": "summary_sha256_mismatch",
-            })
+    if summary and (issue := summary_issue(root, summary)):
+        corrupt.append({"skill_id": "delivery-summary", "path": summary.get("path") if isinstance(summary, dict) else None, "reason": issue})
     return corrupt
 
 
@@ -1318,7 +1289,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
         item["skill_id"] for item in manifest["skills"]
         if item["status"] not in COMPLETED_STATUSES
     ]
-    missing = [item["skill_id"] for item in manifest["skills"] if item["status"] in {"PASS", "PASS_WITH_LIMITATIONS"} and not item.get("artifact_records")]
+    missing = [item["skill_id"] for item in manifest["skills"] if item["status"] in REPORTABLE_STATUSES and not item.get("artifact_records")]
     if pending or missing:
         manifest["run"]["status"] = "PARTIAL"
         save_manifest(root, manifest)
@@ -1345,7 +1316,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
         manifest["run"]["status"] = "PARTIAL"
         save_manifest(root, manifest)
         raise GateError("finalize 未准出: 缺少已登记的最终总结报告")
-    audit_path = root / "evidence/audit/audit-result.json"
+    audit_path = root / AUDIT_RESULT_REL
     if not audit_path.is_file():
         manifest["run"]["status"] = "PARTIAL"
         save_manifest(root, manifest)
@@ -1401,20 +1372,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
 
 def _generate_summary_html(root: Path, manifest: dict) -> bool:
-    """用确定性渲染器生成 HTML 版总结报告（非阻断，失败只打印警告）。
-
-    从 manifest.delivery.summary.path 读取已登记的 markdown 总结，调用确定性渲染器
-    full_analysis_html.build_summary_page 转为自包含 HTML（内联设计系统与微交互脚本，
-    零外部依赖），写入同目录 .html 文件。
-
-    设计系统（cream paper / terracotta / trust 墨蓝 / serif + 报头 + sticky 导航 +
-    编号章节 + 样式化表格 + 滚动显现）已固化为代码：同一份 markdown 永远渲染出同一份
-    HTML，无 LLM 参与、无 token 消耗、无输出方差，保证每个 run 展示件品质一致。
-
-    调用方：① 步骤 B2 的独立命令 render-html（register-summary 后立即生成，解耦于
-    audit/finalize）；② finalize APPROVED 后的幂等兜底。二者共用本函数，因渲染确定性
-    保证两次输出逐字节一致、互不冲突。返回 True 表示已写出 HTML。
-    """
+    """按已登记的总结与当前进度生成 HTML，再刷新公司索引。失败只告警。"""
     try:
         delivery = manifest.get("delivery") or {}
         summary = delivery.get("summary") or {}
@@ -1423,8 +1381,8 @@ def _generate_summary_html(root: Path, manifest: dict) -> bool:
             print("[html-gen] ⚠  manifest 中无 summary.path，跳过 HTML 生成", file=sys.stderr)
             return False
         md_path = root / md_rel
-        if not md_path.is_file():
-            print(f"[html-gen] ⚠  summary 文件不存在: {md_path}", file=sys.stderr)
+        if issue := summary_issue(root, summary):
+            print(f"[html-gen] ⚠  总结校验失败，跳过渲染: {issue}", file=sys.stderr)
             return False
         if not (TOOLS_DIR / "full_analysis_html.py").is_file():
             print("[html-gen] ⚠  渲染器 full_analysis_html.py 不存在，跳过 HTML 生成", file=sys.stderr)
@@ -1439,7 +1397,7 @@ def _generate_summary_html(root: Path, manifest: dict) -> bool:
             code=company_info.get("code", ""),
             as_of=run_info.get("as_of", ""),
             skill_count=len(manifest.get("skills", [])),
-            status=run_info.get("status", ""),
+            status=progress_label(progress(root, manifest)),
         )
         html_path = md_path.with_suffix(".html")
         atomic_write_text(html_path, html)
@@ -1459,13 +1417,7 @@ def _generate_summary_html(root: Path, manifest: dict) -> bool:
 def _rebuild_company_index(root: Path) -> bool:
     """重建公司研究索引页 local/Company/index.html（非阻断，失败只打印警告）。
 
-    触发点：_generate_summary_html 成功写出 HTML 展示件后立即调用。
-    这覆盖两条路径：① cmd_render_html（步骤 B2 独立命令）；② cmd_finalize
-    （APPROVED 后兜底生成）。无论哪条路径产出 HTML，索引都会同步刷新。
-
-    扫描整个公司目录，把新增/更新的公司纳入索引。索引由
-    scripts/build_company_index.py 确定性渲染——同一组报告永远产出同一份
-    index.html，可安全反复重建。索引是派生展示件，绝不影响 APPROVED 状态。
+    索引显示当前交付与评估状态，成功渲染 HTML 后刷新。
     """
     try:
         scripts_dir = TOOLS_DIR.parent / "scripts"
@@ -1492,13 +1444,7 @@ def _rebuild_company_index(root: Path) -> bool:
 
 
 def cmd_render_html(args: argparse.Namespace) -> int:
-    """步骤 B2 独立命令：register-summary 后立即用确定性渲染器生成 HTML 展示件。
-
-    解耦关键：不依赖 audit/review/finalize，只要 summary 已登记即可渲染。
-    渲染是纯函数（同一 markdown → 同一 HTML），finalize APPROVED 后的兜底生成
-    与本命令产出逐字节一致，幂等无冲突。本命令永不阻断（非 Gate 产物），
-    失败仅打印警告并返回 0。
-    """
+    """登记总结后即可生成展示件。渲染失败只告警，评估结束后可刷新状态。"""
     root = Path(args.run_root).resolve()
     if not manifest_path(root).is_file():
         print(f"[html-gen] ⚠  未找到 manifest，请确认 run-root 正确: {root}", file=sys.stderr)
@@ -1524,7 +1470,7 @@ def _run_review_gate(root: Path, registry: Path) -> dict:
         if not review_dir.is_dir() or not list(review_dir.glob("review-result-*.json")):
             return {"status": "not_run"}
         index = load_json(
-            review_dir / "review-index.json",
+            review_dir / REVIEW_INDEX_REL.name,
             "语义评审索引",
         )
         required_scope = set(
@@ -1538,7 +1484,7 @@ def _run_review_gate(root: Path, registry: Path) -> dict:
             }
         # 聚合已有评审结果
         summary, _ = module.aggregate(root)
-        summary_path = root / "evidence/review/semantic-review-summary.json"
+        summary_path = root / REVIEW_SUMMARY_REL
         atomic_write_json(summary_path, summary)
         print(f"[review] {summary['overall_verdict']}  "
               f"评审 {summary['skills_reviewed']} 个核心单元  "

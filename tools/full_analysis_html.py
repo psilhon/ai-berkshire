@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
 """full-analysis 总结报告的确定性 HTML 渲染器。
 
-finalize APPROVED 后由 `full_analysis_gate.py` 调用，把已冻结的 markdown 总结
-渲染为自包含、可对外发布的 HTML 展示件（内联设计系统与微交互脚本，零外部依赖）。
-
-设计目标：
-- **确定性**：同一份 markdown 永远渲染出同一份 HTML，无 LLM 参与、无 token 消耗、
-  无输出方差。把用户认可的视觉品质固化为代码，保证每个 run 的展示件质量一致。
-- **非阻断**：渲染失败只打印警告，绝不影响 APPROVED 状态。
-- **忠实**：只转换 markdown 原文，不引入新数据、新推理、新结论。
+登记总结后或准出后按 Markdown 和传入的进度生成自包含 HTML。相同输入产生相同页面。
 
 对外接口：
     build_summary_page(markdown, *, company, code, as_of, skill_count, status) -> str
@@ -530,7 +523,7 @@ def _extract_stamp(overview_text: str, fallback: str) -> tuple[str, str]:
     """从核心结论中提取印章式结论（主句 + 副句），找不到用回退值。"""
     m = re.search(r"一句话总结[：:]\s*\*\*(.+?)\*\*", overview_text, re.S)
     if not m:
-        return fallback, "APPROVED · 仅供学习研究"
+        return fallback, "仅供学习研究"
     verdict = re.sub(r"\*\*", "", m.group(1)).strip()
     verdict = verdict.replace("\n", " ")
     if "——" in verdict:
@@ -543,7 +536,7 @@ def _extract_stamp(overview_text: str, fallback: str) -> tuple[str, str]:
         main = main[:24]
     if len(sub) > 46:
         sub = sub[:46] + "…"
-    return main or fallback, sub or "APPROVED · 仅供学习研究"
+    return main or fallback, sub or "仅供学习研究"
 
 
 def _parse_sections(markdown: str) -> tuple[str, list[tuple[str, list[str]]]]:

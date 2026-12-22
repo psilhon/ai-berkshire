@@ -10,4 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # start 校验最新发版标签及其祖先关系
       - run: bash scripts/check.sh

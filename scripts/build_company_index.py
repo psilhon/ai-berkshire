@@ -32,6 +32,10 @@ from contextlib import contextmanager
 from html import escape as _html_escape
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from full_analysis_status import progress, progress_label  # noqa: E402
+from run_layout import MANIFEST_REL  # noqa: E402
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover - Windows compatibility
@@ -210,10 +214,12 @@ def collect(
         html = md.with_suffix(".html")
         txt = md.read_text(encoding="utf-8")
         status = ""
-        mf = r / "evidence/00-analysis-manifest.json"
+        manifest = {}
+        mf = r / MANIFEST_REL
         if mf.exists():
             try:
-                status = json.loads(mf.read_text(encoding="utf-8")).get("run", {}).get("status") or ""
+                manifest = json.loads(mf.read_text(encoding="utf-8"))
+                status = manifest.get("run", {}).get("status") or ""
             except (
                 OSError,
                 UnicodeError,
@@ -241,6 +247,7 @@ def collect(
             "verdict": verdict_of(one_full),
             "asof": asof,
             "status": status or "深度总结",
+            "progress": progress(r, manifest, displayed_summary=md.name),
             "bytes": md.stat().st_size,
             "mtime": md.stat().st_mtime,
         })
@@ -497,22 +504,27 @@ def _esc(s: object) -> str:
     return _html_escape(str(s), quote=True)
 
 
+def _approved(row: dict) -> bool:
+    return row.get("progress", {}).get("evaluation") == "通过"
+
+
 def _render_card(r: dict) -> str:
     v = r["verdict"]
-    status_cls = "status approved" if r["status"] == "APPROVED" else "status"
+    label = progress_label(r["progress"]) if "progress" in r else r["status"]
+    status_cls = "status approved" if _approved(r) else "status"
     links = []
     if r["html_rel"]:
         links.append(f'<a href="{_esc(r["html_rel"])}">HTML 报告</a>')
     if r["md_rel"]:
         links.append(f'<a class="md" href="{_esc(r["md_rel"])}">MD 源文件</a>')
-    hay = f'{r["company"]} {r["code"]} {r["board"]} {r["one"]} {r["verdict"]} {r["status"]}'
+    hay = f'{r["company"]} {r["code"]} {r["board"]} {r["one"]} {r["verdict"]} {label}'
     return (
         f'<article class="card v-{_esc(v)}" data-board="{_esc(r["board"])}" data-hay="{_esc(hay)}">\n'
         f'  <div class="head"><span class="name"><a href="{_esc(r["html_rel"] or r["md_rel"])}">{_esc(r["company"])}</a></span>'
         f'<span class="code">{_esc(r["code"])}</span></div>\n'
         f'  <div class="meta">'
         f'<span class="tag board">{_esc(r["board"])}</span>'
-        f'<span class="tag {status_cls}">{_esc(r["status"])}</span>'
+        f'<span class="tag {status_cls}">{_esc(label)}</span>'
         f'<span class="tag verdict v-{_esc(v)}">{_esc(v)}</span>'
         f'</div>\n'
         f'  <p class="one">{_esc(r["one"]) or "（未提取到一句话结论）"}</p>\n'
@@ -524,7 +536,7 @@ def _render_card(r: dict) -> str:
 
 def build_index_html(rows: list[dict], *, base_label: str = "local/Company") -> str:
     total = len(rows)
-    approved = sum(1 for r in rows if r["status"] == "APPROVED")
+    approved = sum(1 for r in rows if _approved(r))
     total_kb = sum(r["bytes"] for r in rows) / 1024.0
     latest = max((r["asof"] for r in rows if r["asof"]), default="—")
     # 生成时间取自源报告最大修改时间（输入派生 → 可复跑逐字节一致）
@@ -585,7 +597,7 @@ def build_index_html(rows: list[dict], *, base_label: str = "local/Company") -> 
 
   <div class="statbar">
     <div class="stat"><div class="num" data-target="{total}">{total}</div><div class="lab">覆盖公司</div></div>
-    <div class="stat hot"><div class="num" data-target="{approved}">{approved}</div><div class="lab">通过准出 APPROVED</div></div>
+    <div class="stat hot"><div class="num" data-target="{approved}">{approved}</div><div class="lab">评估通过</div></div>
     <div class="stat"><div class="num" data-target="{len(boards)}">{len(boards)}</div><div class="lab">上市板块</div></div>
     <div class="stat"><div class="num" data-target="{int(total_kb)}" data-suffix="">{int(total_kb)}</div><div class="lab">总结体量（KB）</div></div>
   </div>

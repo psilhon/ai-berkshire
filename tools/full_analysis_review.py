@@ -32,6 +32,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from substance import REPORTABLE_STATUSES
+from run_layout import REVIEW_INDEX_REL, REVIEW_SUMMARY_REL
+
 import run_store
 
 REVIEW_SCHEMA_VERSION = "semantic-review/v1"
@@ -96,7 +99,6 @@ REVIEW_PROTOCOL = {
     },
 }
 
-REPORTABLE_STATUSES = {"PASS", "PASS_WITH_LIMITATIONS"}
 REVIEWABLE_STATUSES = REPORTABLE_STATUSES | {"NOT_APPLICABLE"}
 
 
@@ -270,7 +272,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 
     # E8: 读上次 prepare 的 index，对比 report/evidence digest 以提示失效评审
     previous_briefs = {}
-    prev_index_path = review_dir / "review-index.json"
+    prev_index_path = review_dir / REVIEW_INDEX_REL.name
     if prev_index_path.is_file():
         try:
             previous_briefs = (json.loads(prev_index_path.read_text(encoding="utf-8")) or {}).get("briefs", {})
@@ -399,7 +401,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
                          "fact_count": len(evidence["facts"]),
                          "report_bytes": len(report_text.encode("utf-8"))})
 
-    run_store.atomic_write_json(review_dir / "review-index.json", {
+    run_store.atomic_write_json(review_dir / REVIEW_INDEX_REL.name, {
         "run_id": manifest.get("run", {}).get("run_id"),
         "scope": [item["skill_id"] for item in prepared],
         "briefs": brief_index,
@@ -532,7 +534,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     out_path = root / "evidence/review" / f"review-result-{skill_id}.json"
     run_store.atomic_write_json(out_path, result)
     # E13: 聚合 fix_source 到 review-index（供 fix-list 导出季度源头修复清单）
-    index_path = root / "evidence/review/review-index.json"
+    index_path = root / REVIEW_INDEX_REL
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
         per_skill = index.setdefault("fix_sources", {}).setdefault(skill_id, [])
@@ -567,7 +569,7 @@ def aggregate(run_root: Path) -> tuple[dict, int]:
     if not review_dir.is_dir():
         return {}, 2
 
-    index_path = review_dir / "review-index.json"
+    index_path = review_dir / REVIEW_INDEX_REL.name
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -712,7 +714,7 @@ def cmd_summarize(args: argparse.Namespace) -> int:
         print("❌ 无有效评审结果", file=sys.stderr)
         return code if code != 0 else 1
 
-    summary_path = root / "evidence/review/semantic-review-summary.json"
+    summary_path = root / REVIEW_SUMMARY_REL
     run_store.atomic_write_json(summary_path, summary)
     print(json.dumps({"overall_verdict": summary["overall_verdict"],
                       "skills_review_required": summary["skills_review_required"],

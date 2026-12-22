@@ -1,6 +1,6 @@
 ---
 name: full-company-analysis-workbuddy
-description: WorkBuddy 单公司全量分析编排器（lean 模式）。对一家公司执行 13 业务 skill 端到端研究，产出 13 份真实研究报告 + HTML 交付件。触发词：全量分析 <公司名>、/full-company-analysis-workbuddy <公司名>、全量跑 <公司名>。两条底线：内容质量 + 失败必须显式声明。报告是唯一交付物，不追求速度、允许失败。
+description: WorkBuddy 单公司全量分析编排器。按 13 个工作单元研究公司、财报和行业，生成总结与 HTML，按需评估。触发词：全量分析 <公司名>、/full-company-analysis-workbuddy <公司名>、全量跑 <公司名>。
 platform: workbuddy
 registry-schema: full-analysis-contract/lean-v1
 result-schema: result-schema/v1
@@ -10,139 +10,76 @@ maturity: beta
 review-cadence: per-release
 ---
 
-# WorkBuddy 全量公司分析编排器（lean 模式）
+# WorkBuddy 单公司全量分析
 
-## 核心哲学（两条底线）
-
-本编排器只保证两件事：
-
-1. **内容质量**：每份研究报告必须基于真实数据、遵循方法论、声明数据截止日 / 来源 / 免责。
-2. **失败显式声明**：任何单元做不出来、数据缺失、推理不成立，必须显式 `mark-failed` 声明，**不静默跳过、不自动重试、不伪造占位**。
-
-其余一切（速度、租约看门狗与租约身份机、波次错峰白名单、证据账本 PLACEHOLDER、双源强制、版本钉死、自动恢复、job-started/heartbeat/record-failure 命令）已从流水线移除或降级为可选。报告是**唯一交付物**；证据账本（result.json）只是可选辅助，空账本合法，绝不合成 PLACEHOLDER 占位。
-
-> **为什么去掉冗余检查**：历史版本逐代叠加租约看门狗、波次错峰、证据账本 PLACEHOLDER 自动填充、双源强制、版本钉死等防御机制，目标是「让 run 不卡住、过 Gate」。但这些机制优化的是「流程不报错」而非「研究更深」，且 PLACEHOLDER 合成会伪造证据。lean 模式回退到本质：真实研究 + 显式失败声明。
+两条底线是内容真实、失败显式声明。报告是唯一交付物，HTML 用于展示，执行记录用于核验。主上下文负责调度、验收和向用户说明结果，研究正文由 WorkBuddy 原生 Agent 独立完成。
 
 ## 启动
 
-1. **定基线**：执行本地 `date`，把日期作为 `as_of` 基线（不得用训练记忆假设日期）。记录数据截止日，报告头必须声明。
-2. **启动 run**：
+在仓库根目录执行 `date`，核对公司、市场和数据截止日。以下命令中大写变量代表本次运行的实际值。
 
-```text
-python3 scripts/full_analysis.py start --company <公司名> --code <证券代码> --as-of <YYYY-MM-DD>
+```bash
+python3 scripts/full_analysis.py start --company "$COMPANY" --code "$CODE" --as-of "$AS_OF"
 ```
 
-   只从返回的 `run_root` 继续。契约 `tools/full_analysis_contract.json`（schema `full-analysis-contract/lean-v1`）是 13 项业务 skill、依赖关系、正式产物路径、报告指引的唯一机器真源；不要在本适配器中复制清单。
+从回执取得 `RUN_ROOT`，后续使用其绝对路径。启动时核对 Git 发版标签。版本落后或无法判断时，先检查检出版本和标签，禁止自动跳过检查。
 
-🔴 **STOP · 启动确认门（用户）**：`start` 返回 `run_root` 后、**派发第一个业务 Agent 前**，必须先向用户确认启动参数（给出明确选项：如「确认启动 13 单元全量研究：`<公司名>/<代码>/as_of=<日期>`」「修改参数后重启」「取消本 run」），获得明确同意后再继续派发；未经确认不得自主启动全量流水线。跑错标的是全流程最高成本错误（13 单元白跑），此门专防它。
+🔴 **STOP · 启动确认门（用户）**：首次派发前必须先向用户确认公司、代码和截止日，给出明确选项「确认启动全量研究」「修改参数后重启」「取消」。获得明确同意后再继续，未经确认不得派发。
 
-## 派发循环（核心执行）
+授权仅覆盖只读研究、本次运行目录内的写入和研究结论。各单元无需重复确认这些动作。不得读取敏感信息，外部写入和发布须另获授权。
 
-按依赖顺序逐个单元派发原生 Agent。**依赖由 `next-work` 自动按其 `depends_on` 拓扑返回就绪单元**，无需手动错峰或白名单。
+## 派发与提交
 
-> **单元级无用户确认门（有意设计）**：每个 work unit 的派发**不设**用户确认门——13 单元自动流水线若每单元打扰用户，会拖垮"全量研究"的连贯性与长时运行；且各业务 skill 内部本有各自的 🔴 STOP 确认门（启动后台 Agent / 输出强建议 / 落盘发布）。编排器仅在两个全局节点设用户门：**启动**（见上）与**收口**（见下），这是 conscious trade-off，非遗漏。
+`tools/full_analysis_contract.json` 定义工作单元、依赖、角色、报告范围与正式路径。循环执行以下命令。
 
-```text
-python3 scripts/full_analysis.py next-work --run-root <run_root>
-# 返回 LEASED 单元 → 派发原生 Agent 完成 → submit-result
-# 返回 NO_WORK  → 全部就绪单元已派发完毕
+```bash
+python3 scripts/full_analysis.py next-work --run-root "$RUN_ROOT"
 ```
 
-**派发纪律（最小集）**：
-1. 每次 `next-work` 返回 `LEASED` 后，用 **WorkBuddy 原生 Agent** 完成该 work unit。禁止用 Python/shell 再创建 Agent，禁止由主上下文直接撰写分析正文（主上下文只做调度——独立 Agent 有新鲜上下文与外部调研能力，是质量稳定的物理前提）。
-2. 把 `next-work` payload 的 `methodology_text`（`skills/<skill_id>.md` 完整方法论）作为 Agent 的**强制规范**完整落地，不得仅凭 skill 名称凭记忆发挥。
-3. Agent 把报告写入 attempt 目录与契约指定的正式产物路径（`artifact.formal_path`）。
-4. 🔴 **CHECKPOINT · 移交前质量门（优化点 1）**：Agent 在调 `mk_result_bundle` / `submit-result` **之前**，必须先对产出报告跑自我校验（未过 self-check 不得移交，质量由 skill 自身在移交前确保）：
-   ```text
-   python3 scripts/full_analysis.py self-check \
-     --run-root <run_root> --skill-id <skill_id> --report <attempt_dir>/report.md
-   ```
-   退出码 0 = 通过；非 0 = 发现实质错误（实质章节数 / 分歧交锋 / 标题占比 / 数据截止日·来源·免责三锚 / 字节下限），Agent 必须**修复报告后重跑 self-check**，或显式 `mark-failed` 声明放弃。**质量由 skill 自身在移交前确保**，Gate 仅在 submit-result 再做一次边界兜底（同一套 `_substance_errors`），双重保险但不重复劳动。
-5. Agent 自我校验通过后调用 `submit-result`（如用生成器，运行 `mk_result_bundle` 生成 result.json；空账本合法，无 PLACEHOLDER）。
+- 收到 `LEASED`，把本次标识、完整 `methodology_text` 和 `report_guidance` 交给独立 Agent。若显式使用引用模式，先按 `methodology_ref` 读取并核对摘要。行业全景与精选共用方法，按本次指引分别执行。
+- `fanout_required=true` 对应 `roles.mode=independent_then_integrator`。按 `required_roles` 派出独立角色，分别写 `role-<角色>.md`。最后由整合 Agent 读取全部备忘录，保留分歧和判断依据。禁止脚本代派或一人代写多份。
+- 收到 `NO_WORK` 时，只有 `ready_for_summary=true` 才能进入收口。否则查看 `reason` 与 `status`。有执行中的任务就等待结果，有失败或阻塞就报告原因。禁止把暂时无任务当作全部完成。
 
-**可选用量记录**：平台能提供真实输入、输出字节数时，按 `SKILLS-GUIDE.md` 的 `record-usage` 示例登记本次调用，未知的耗时、Token 和美元费用留空。用 `python3 scripts/full_analysis.py usage --run-root <run_root>` 查看已登记合计。缺少用量不阻断报告交付，禁止估填。
+单元只写 `$RUN_ROOT/evidence/attempts/$SKILL_ID/$ATTEMPT_ID/`，以下记作 `$ATTEMPT_DIR`。报告标明数据截止日、直接来源和仅供学习研究，按 `SKILLS-GUIDE.md` 核验关键数据。依据本单元的报告指引组织章节，实质性检查由 `tools/substance.py` 统一执行。
 
-> 编排已极简（优化点 2）：lean 模式**完全没有租约 / job-started / heartbeat / record-failure / 波次白名单**。next-work 直接返回就绪单元，Agent 完成后尽快 submit-result 即可；不存在租约过期被拒的情形，也无需轮询或等待。
-
-**多角色 skill 真扇出**：当 `roles.mode == "fanout"` 时，为 `required_roles` 中每个角色启动独立原生 Agent，各自产出角色备忘录，最后由整合 Agent 读取全部备忘录产出正式报告（多角色备忘录缺失也会被 self-check / Gate 拦截）。
-
-## 报告质量要求（第一条底线）
-
-每份报告必须满足契约 `substance` 三锚 + `artifact.min_bytes` + `min_substantive_sections`，否则 Gate 判为不达标：
-
-- **数据截止日**：报告须含 `YYYY-MM-DD` 形式日期（来自 `as_of`），声明数据新鲜度。
-- **来源声明**：须标注数据直接来源（Tushare / 东方财富 / 腾讯行情 / 巨潮 / WebSearch 等），不得无源断言。
-- **仅供学习研究声明**：报告须含「仅供学习研究 / 免责 / 非投资建议」类声明。
-- **实质深度**：遵循契约 `report_guidance` 的自然章节结构撰写（不强制固定标题），章节须有真实正文（`min_substantive_sections` 个以上实质章节，每章 ≥150 字），不得凑数、不得 PLACEHOLDER 占位。
-- **真实数据**：所有数字须来自真实取数（数据管线 / WebSearch / 一手财报），禁止编造、禁止用占位符填充。
-
-`next-work` payload 的 `report_guidance` 给出该 skill 的自然结构提示（如「数据截止日、直接来源、核心结论、关键数据表、限制与缺口、仅供学习研究声明」），Agent 据此组织内容，**不强制固定标题**。
-
-## 失败处理（第二条底线，核心）
-
-🛑 **STOP · 失败显式声明点（第二条底线）**：**允许任务失败。失败必须显式声明，绝不静默。**
-
-当 Agent 无法完成某单元（数据缺失、推理不成立、取数失败、超时中断）时：
-
-```text
-python3 scripts/full_analysis.py mark-failed \
-  --run-root <run_root> --skill-id <skill_id> \
-  --reason "<具体失败原因：缺什么数据 / 哪步推理不成立 / 取数失败>"
-# 可选重试（重新排队一次）：追加 --retry
+```bash
+python3 scripts/full_analysis.py self-check --run-root "$RUN_ROOT" \
+  --skill-id "$SKILL_ID" --report "$ATTEMPT_DIR/report.md"
+python3 scripts/mk_result_bundle.py --run-root "$RUN_ROOT" --skill-id "$SKILL_ID" \
+  --work-unit-id "$WORK_UNIT_ID" --attempt-id "$ATTEMPT_ID" \
+  --report "$ATTEMPT_DIR/report.md" --status "$RESULT_STATUS"
+python3 scripts/full_analysis.py submit-result --run-root "$RUN_ROOT" --result "$ATTEMPT_DIR/result.json"
 ```
 
-- `mark-failed` 在 run 状态中记录该单元 `FAILED` + 失败原因 + 声明时间，**向用户显式报告**哪些单元失败、为何失败。
-- **不自动重试、不启动看门狗、不做孤儿恢复**。如需重试，显式加 `--retry` 重新排队一次。
-- 失败的单元不计入交付；最终交付物（HTML/报告集）明确标注哪些单元缺失及原因。
+每一步成功后再执行下一步。按真实情况选状态，限制和不适用须按生成器要求提交依据。`result.json` 必须由生成器产生。lean 模式空账本合法，禁止编造证据。由 Gate 验收并写入正式目录。平台有真实用量回执时按 `SKILLS-GUIDE.md` 登记，缺失值不估填。
 
-> 已移除的机制（勿再用）：sweep 看门狗、resume 孤儿恢复、heartbeat 续租、**租约身份机（lease nonce / agent_job_id 校验）及其 job-started / heartbeat / record-failure 命令**、波次错峰白名单、E1/E10 版本钉死、evidence_rules 账本核对、PLACEHOLDER 自动填充。这些曾为「不让 run 卡住」而存在，但牺牲了质量与诚实。质量现已由每个 skill 的 `self-check` 在移交前确保，Gate 仅做边界兜底。
+## 失败处理
 
-## 收口与交付（L1 主线）
+🛑 **STOP · 失败显式声明点**：不静默跳过。检查失败时先修正并重验。无法继续时记录具体原因，向用户报告失败单元、受阻任务及可读的已有报告。
 
-所有可完成的单元 DONE 后，编排器执行：
-
-🔴 **STOP · 收口确认门（用户）**：在派 deep-summary Agent 熔炼总结、`register-summary` 冻结、`render-html` 渲染**之前**，必须先向用户确认收口（给出明确选项：如「确认收口：熔炼总结并渲染 HTML」「先人工审阅已完成报告再收口」「补做失败单元（`--retry`）后再收口」），获得明确同意后再继续；未经确认不得自主冻结交付。总结报告是全流水线**最核心交付物**（HTML 完全依赖它），`register-summary` 将其登记为交付基线，属定稿动作，故冻结前须用户过目。
-
-```text
-# 步骤 A：派 deep-summary Agent（独立原生 Agent），读取已完成的正式报告，
-# 忠实熔炼为总结报告 <run_root>/evidence/attempts/summary/summary.md
-# （只读只提炼，不取新数、不新推理；缺失单元在总结中显式说明）
-
-# 步骤 B：登记并冻结总结
-python3 scripts/full_analysis.py register-summary \
-  --run-root <run_root> --summary <run_root>/evidence/attempts/summary/summary.md
-
-# 步骤 B2：确定性渲染 HTML 展示件（非阻断，不依赖 audit）
-python3 scripts/full_analysis.py render-html --run-root <run_root>
+```bash
+python3 scripts/full_analysis.py mark-failed --run-root "$RUN_ROOT" --skill-id "$SKILL_ID" --reason "$REASON"
 ```
 
-- **HTML 是确定性展示件**：同一 markdown 逐字节一致渲染，零 LLM、零方差，品质不随 run 漂移。
-- 总结报告须如实标注缺失单元（来自 mark-failed 记录），不得隐瞒失败。
-- **总结报告是全流水线最核心交付物**（HTML 完全依赖它），写作必须遵循
-  `docs/delivery-summary-quality-standard.md`：长文深度（25-40KB）、≥6 表格、≥5 SVG 图示
-  （` ```svg ` fence 内联）、财报/行业/投资建议三大章节深化、冲突剖析、正反两面、
-  数字溯源抽查、渲染后验收（`<main>` 非空 / `<svg>` 数 / `<table>` 数）。禁止索引式速览。
+确定补做时给上述命令追加 `--retry`，重新排队后再派发。只在实际派发时计次。仍有未完成或失败项时保留部分结果，不能登记正式总结。
 
-## 可选评估层（需要验证时执行）
+## 收口与交付
 
-L1 交付不强制评估层。需要质量验证 / 对外正式交付 / benchmark 时，按序执行（各自独立可跑）：
+🔴 **STOP · 收口确认门（用户）**：所有单元通过或核实不适用后，必须先向用户确认收口，给出明确选项「生成总结与 HTML」「先审阅分项报告」「暂停」。获得明确同意后再继续，未经确认不得生成或冻结总结。
 
-- **L2 结构验证**：`audit`（报告 substance 底线 + 字节/章节核对）→ 不达标则补写报告后重跑。
-- **L3 语义评估**：`review prepare` → 派评审 Agent（五维）→ `review ingest` → `review summarize`。
-- **L4 准出与体检**：`finalize`（契约 digest 校验）+ `doctor`（退化指纹，advisory 非阻断）。
+派独立总结 Agent 按 `docs/delivery-summary-quality-standard.md` 提炼正式报告，保留来源、分歧与限制，禁止新增取数和推理。将总结写入 `evidence/attempts/summary/summary.md`。登记成功后执行确定性渲染并按标准检查页面。
 
-评估层只做校验与准出，不改变 L1 交付内容。失败单元在评估前已显式声明，评估层不重复掩盖。
+```bash
+python3 scripts/full_analysis.py register-summary --run-root "$RUN_ROOT" --summary evidence/attempts/summary/summary.md
+python3 scripts/full_analysis.py render-html --run-root "$RUN_ROOT"
+```
 
-## 精简禁止事项
+向用户提供实际存在的报告路径，分别报告交付与评估状态。渲染失败须说明，保留已登记的 Markdown。
 
-| # | 禁令 | 后果 |
-|---|------|------|
-| 禁-A | 禁止主上下文直接撰写分析正文（须派独立原生 Agent） | 上下文坍塌，质量退化 |
-| 禁-B | 禁止编造数据 / 用 PLACEHOLDER 占位填充报告 | 虚假研究，误导决策 |
-| 禁-C | 禁止无源断言（数字须标注真实来源） | 不可追溯 |
-| 禁-D | 禁止用训练记忆假设日期（须执行 `date`） | 数据基线错位 |
-| 禁-E | 禁止静默跳过失败单元（必须 `mark-failed` 显式声明） | 隐瞒缺陷 |
-| 禁-F | 禁止仅凭 skill 名称凭记忆发挥（须完整落地 methodology_text） | 章节/证据缺失 |
-| 禁-G | 禁止启动 sweep 看门狗 / resume 孤儿恢复（已移除机制） | 静默卡死或伪造恢复 |
+## 按需评估
+
+1. 执行 `audit` 检查正式产物和已登记证据。失败时处理原始问题。
+2. 执行 `review prepare`，派独立评审 Agent 按材料逐项核验，经 `review ingest` 登记后使用 `review summarize` 汇总。
+3. 执行 `finalize` 核对启动契约摘要、正式文件、审计快照与评审结果。仅 `APPROVED` 表示准出。报告回执中的 `doctor` 告警与 `research_draft` 状态。草稿须另行登记才进入复盘。
 
 所有产出仅供学习研究，不构成投资建议。

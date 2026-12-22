@@ -23,10 +23,9 @@ import re
 # ---------------------------------------------------------------------------
 # 状态词表（Result Bundle v1 状态机）
 # ---------------------------------------------------------------------------
-RESULT_STATUSES = {"PASS", "PASS_WITH_LIMITATIONS", "NOT_APPLICABLE", "FAIL"}
-SUCCESS_TERMINAL_STATUSES = {
-    "PASS", "PASS_WITH_LIMITATIONS", "NOT_APPLICABLE",
-}
+REPORTABLE_STATUSES = {"PASS", "PASS_WITH_LIMITATIONS"}
+SUCCESS_TERMINAL_STATUSES = REPORTABLE_STATUSES | {"NOT_APPLICABLE"}
+RESULT_STATUSES = SUCCESS_TERMINAL_STATUSES | {"FAIL"}
 COMPLETED_STATUSES = SUCCESS_TERMINAL_STATUSES | {"FAIL"}
 
 # PASS_WITH_LIMITATIONS 已注册原因白名单（Gate 与生成器同口径）

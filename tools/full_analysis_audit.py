@@ -23,6 +23,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from substance import REPORTABLE_STATUSES, PWL_ALLOWLIST as PWL_CODES
+from run_layout import AUDIT_RESULT_REL
+
 from full_analysis_snapshot import analysis_snapshot
 from financial_rigor import build_rigor_argv, REPLAYABLE_OPERATIONS
 
@@ -30,9 +33,7 @@ import run_store
 from source_identity import source_identity
 
 
-PWL_CODES = {"tushare_unavailable", "web_bandwidth_degraded", "ephemeral_source"}
 DEFAULT_REGISTRY = str(Path(__file__).resolve().parent / "full_analysis_contract.json")
-REPORTABLE_STATUSES = {"PASS", "PASS_WITH_LIMITATIONS"}
 PIPELINE_SKILL = "ashare-data"  # 无 skill_id 归因的管线事实默认归属
 FINANCIAL_RIGOR = Path(__file__).resolve().parent / "financial_rigor.py"
 # REPLAYABLE_OPERATIONS 从 financial_rigor 导入：派发前门禁与 audit 重放共用单一真源。
@@ -442,9 +443,9 @@ def audit(run_root: Path, registry_path: Path = Path(DEFAULT_REGISTRY)) -> tuple
         },
     }
 
-    audit_dir = root / "evidence/audit"
+    audit_dir = (root / AUDIT_RESULT_REL).parent
     audit_dir.mkdir(parents=True, exist_ok=True)
-    run_store.atomic_write_json(audit_dir / "audit-result.json", report)
+    run_store.atomic_write_json(root / AUDIT_RESULT_REL, report)
     run_store.atomic_write_json(root / "evidence/quality-scorecard.json", scorecard)
     return report, 0 if report["status"] == "PASS" else 1
 

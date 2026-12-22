@@ -76,7 +76,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -103,6 +102,8 @@ from run_layout import (  # noqa: E402
     RUNTIME_STATE_REL,
     in_attempts,
 )
+from full_analysis_snapshot import sha256_file  # noqa: E402
+from substance import SUCCESS_TERMINAL_STATUSES  # noqa: E402
 from full_analysis_gate import (  # noqa: E402
     ALWAYS_APPLICABLE_PREDICATES,
     NA_MIN_BYTES,
@@ -135,10 +136,6 @@ ROLE_CN = {
 
 def now_iso() -> str:
     return datetime.now(TZ).isoformat(timespec="seconds")
-
-
-def sha256_file(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
 def load_json(p: Path) -> dict:
@@ -484,7 +481,7 @@ def main() -> int:
     warnings = check_report(skill, report, na=is_na) if args.status != "FAIL" else []
     offenders = placeholder_offenders(bundle)
     blockers = [w for w in warnings if w.startswith(BLOCK)]
-    status_ok = args.status in {"PASS", "PASS_WITH_LIMITATIONS", "NOT_APPLICABLE"}
+    status_ok = args.status in SUCCESS_TERMINAL_STATUSES
     report_ok = not blockers
     admission = admit_bundle(bundle, run_root, registry, check_artifacts=True)
     summary = {
