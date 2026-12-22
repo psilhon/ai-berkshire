@@ -60,6 +60,10 @@ python3 scripts/full_analysis.py usage --run-root "$RUN_ROOT"
 
 `usage` 只读已登记的回执，按阶段和 Skill 汇总。时长是各次调用耗时之和，包括并行重叠。金额仅填平台实报美元费用。字段有缺口时对应合计为 `null`，`missing_records` 统计缺失字段的回执数，未登记的调用无法计入。`benchmark` 比较不同运行，按同一口径重算用量。回执重复、跨运行混入、损坏或少于原汇总条数时，`usage` 报错并拒绝继续登记，`benchmark` 在对应行标出 `error`，不影响研究稳定性判决。
 
+全量编排优先使用方法引用模式。工作单元读取项目源文件，核对 SHA-256 后再执行，只有无法读取本地方法的环境才传完整正文。按需加载适用的行业附录，先查共享事实再决定补取哪些数据。
+
+`usage` 和 `benchmark` 的 `dispatch` 来自派发事件。`records` 为派发次数，`references` 为使用引用的次数，`methodology_bytes` 为派发中方法文本的 UTF-8 总字节数。旧事件缺字段时保留未知。指标不包含执行端另行加载的文件，也不用于估算 Token 或实际费用。
+
 长期研究效果用 [研究复盘](docs/research-review.md) 跟踪。
 
 ## 报告目录与命名规范

@@ -650,6 +650,18 @@ def rebuild_index(base: Path, output: Path | None = None) -> dict:
     }
 
 
+def rebuild_for_run(root: Path) -> dict:
+    """只刷新本次运行所在的公司目录和对应本地首页。"""
+    if not root.is_dir():
+        raise ValueError("找不到运行目录")
+    base = root.parent.parent
+    result = rebuild_index(base)
+    if base.name == "Company" and base.parent.name == "local":
+        import build_home
+        result["warnings"].extend(build_home.rebuild(base.parent)["warnings"])
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="生成公司研究索引页 index.html")
     parser.add_argument("--base", default=None, help="公司目录（默认 <repo>/local/Company）")

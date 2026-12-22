@@ -517,6 +517,20 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("未知 skill_id", bad.stdout + bad.stderr)
 
+    def test_usage_separates_dispatch_text_from_platform_receipts(self):
+        self.start()
+        result = self.cli("next-work", "--run-root", self.run_root, "--methodology-mode", "ref")
+        material = json.loads(result.stdout)
+        usage = json.loads(self.cli("usage", "--run-root", self.run_root).stdout)
+        self.assertIsNone(usage["total_tokens"])
+        self.assertIsNone(usage["total_cost_usd"])
+        self.assertEqual(usage["dispatch"], {"records": 1, "references": 1,
+            "methodology_bytes": len(material["methodology_text"].encode())})
+        with (self.run_root / "evidence/events.jsonl").open("a") as stream:
+            stream.write(json.dumps({"type": "work_leased"}) + "\n")
+        usage = json.loads(self.cli("usage", "--run-root", self.run_root).stdout)
+        self.assertIsNone(usage["dispatch"]["methodology_bytes"])
+
     def test_methodology_ref_mode_omits_full_text(self):
         # Task 4: ref 模式返回稳定 hash/path，payload 不含完整 skill 文本；full 模式保持兼容
         self.start()

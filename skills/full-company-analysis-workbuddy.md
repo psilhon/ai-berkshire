@@ -33,11 +33,11 @@ python3 scripts/full_analysis.py start --company "$COMPANY" --code "$CODE" --as-
 `tools/full_analysis_contract.json` 定义工作单元、依赖、角色、报告范围与正式路径。循环执行以下命令。
 
 ```bash
-python3 scripts/full_analysis.py next-work --run-root "$RUN_ROOT"
+python3 scripts/full_analysis.py next-work --run-root "$RUN_ROOT" --methodology-mode ref
 ```
 
 - 先看 `shared` 中的事实数及已完成报告索引，按 `SKILLS-GUIDE.md` 的共享研究规则查询同口径数据。独立角色先形成初判，再与已有判断比较。
-- 收到 `LEASED`，把本次标识、完整 `methodology_text` 和 `report_guidance` 交给独立 Agent。若显式使用引用模式，先按 `methodology_ref` 读取并核对摘要。行业全景与精选共用方法，按本次指引分别执行。
+- 收到 `LEASED`，把本次标识、授权、范围和方法引用交给独立 Agent。Agent 从仓库根目录读取 `methodology_ref`，核对文件 SHA-256 与 `methodology_sha256` 后执行完整方法。仅按行业路由加载所需附录。相同摘要的正文可在同一上下文复用。若 Agent 不能读仓库，派发前改用 `--methodology-mode full` 直接传完整 `methodology_text`。禁止为切换模式重复领取在途任务。行业全景与精选共用方法，按本次指引分别执行。
 - `fanout_required=true` 对应 `roles.mode=independent_then_integrator`。按 `required_roles` 派出独立角色，分别写 `role-<角色>.md`。最后由整合 Agent 读取全部备忘录，保留分歧和判断依据。禁止脚本代派或一人代写多份。
 - 收到 `NO_WORK` 时，只有 `ready_for_summary=true` 才能进入收口。否则查看 `reason` 与 `status`。有执行中的任务就等待结果，有失败或阻塞就报告原因。禁止把暂时无任务当作全部完成。
 

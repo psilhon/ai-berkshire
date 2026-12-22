@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from full_analysis_snapshot import analysis_snapshot, sha256_file
-from full_analysis_status import progress, progress_label, summary_issue
+from full_analysis_status import summary_issue
 from financial_rigor import preflight_diagnose_params
 from evidence_receipt import (
     ensure_signing_secret, load_journal, load_run_id, load_run_started_at,
@@ -691,15 +691,6 @@ def build_run_root(repo_root: Path, code: str, company: str) -> Path:
     stamp = datetime.now(TZ_SHANGHAI).strftime("%Y%m%d-%H%M%S")
     short = hashlib.sha256(f"{code}:{company}:{stamp}".encode()).hexdigest()[:6]
     return repo_root / "local" / "Company" / f"{code}-{company}" / f"{stamp}-{short}"
-
-
-def _company_base_from_run_root(root: Path) -> Path:
-    root = Path(root)
-    company_dir = root.parent
-    company_base = company_dir.parent
-    if not root.is_dir() or not company_dir.is_dir() or not company_base.is_dir():
-        raise GateError(f"无法从 run_root 推导公司目录: {root}")
-    return company_base
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -1372,79 +1363,28 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
 
 def _generate_summary_html(root: Path, manifest: dict) -> bool:
-    """按已登记的总结与当前进度生成 HTML，再刷新公司索引。失败只告警。"""
+    """派生件出错只告警，保留已完成的评估与正式报告。"""
     try:
-        delivery = manifest.get("delivery") or {}
-        summary = delivery.get("summary") or {}
-        md_rel = summary.get("path", "")
-        if not md_rel:
-            print("[html-gen] ⚠  manifest 中无 summary.path，跳过 HTML 生成", file=sys.stderr)
-            return False
-        md_path = root / md_rel
-        if issue := summary_issue(root, summary):
-            print(f"[html-gen] ⚠  总结校验失败，跳过渲染: {issue}", file=sys.stderr)
-            return False
-        if not (TOOLS_DIR / "full_analysis_html.py").is_file():
-            print("[html-gen] ⚠  渲染器 full_analysis_html.py 不存在，跳过 HTML 生成", file=sys.stderr)
-            return False
-
-        company_info = manifest.get("company") or {}
-        run_info = manifest.get("run") or {}
-        md_text = md_path.read_text(encoding="utf-8")
-        html = full_analysis_html.build_summary_page(
-            md_text,
-            company=company_info.get("name", ""),
-            code=company_info.get("code", ""),
-            as_of=run_info.get("as_of", ""),
-            skill_count=len(manifest.get("skills", [])),
-            status=progress_label(progress(root, manifest)),
-        )
-        html_path = md_path.with_suffix(".html")
-        atomic_write_text(html_path, html)
-        print(f"[html-gen] ✓ {html_path.name} ({len(html.encode())} bytes)", file=sys.stderr)
-        append_event(root, {"type": "html_generated", "path": str(html_path.relative_to(root)),
-                             "bytes": len(html.encode())})
-        # HTML 展示件落盘后立即刷新公司索引页（非阻断）。
-        # 覆盖两个调用方：cmd_render_html（步骤 B2）和 cmd_finalize（APPROVED 兜底），
-        # 确保"HTML 生成 → 索引自动更新"在所有路径上成立。
-        _rebuild_company_index(root)
-        return True
-    except Exception as exc:  # noqa: BLE001 — HTML 是派生展示件，绝不影响 APPROVED 状态
-        print(f"[html-gen] ⚠  HTML 生成失败（不影响 APPROVED 状态）: {exc}", file=sys.stderr)
+        receipt = full_analysis_html.render_registered(root, manifest)
+        append_event(root, receipt)
+        print(f"[html-gen] ✓ {receipt['path']} ({receipt['bytes']} bytes)", file=sys.stderr)
+    except Exception as exc:
+        print(f"[html-gen] ⚠  HTML 生成失败: {exc}", file=sys.stderr)
         return False
+    _rebuild_company_index(root)
+    return True
 
 
 def _rebuild_company_index(root: Path) -> bool:
-    """重建公司研究索引页 local/Company/index.html（非阻断，失败只打印警告）。
-
-    索引显示当前交付与评估状态，成功渲染 HTML 后刷新。
-    """
     try:
-        scripts_dir = TOOLS_DIR.parent / "scripts"
-        builder_path = scripts_dir / "build_company_index.py"
-        if not builder_path.is_file():
-            print(f"[index-gen] ⚠  索引生成器不存在: {builder_path}，跳过索引重建", file=sys.stderr)
-            return False
-        company_base = _company_base_from_run_root(root)
-
-        result = build_company_index.rebuild_index(company_base)
-        if company_base.name == "Company" and company_base.parent.name == "local":
-            import build_home
-            home = build_home.rebuild(company_base.parent)
-            for warning in home["warnings"]:
-                print(f"[home] {warning}", file=sys.stderr)
+        result = build_company_index.rebuild_for_run(root)
         for warning in result["warnings"]:
-            print(f"[index-gen] ⚠  manifest 读取失败: {warning}", file=sys.stderr)
-        print(
-            f"[index-gen] ✓ index.html 已更新：{result['companies']} 家公司",
-            file=sys.stderr,
-        )
-        append_event(root, {"type": "company_index_rebuilt",
-                             "companies": result["companies"],
-                             "bytes": result["bytes"]})
+            print(f"[index-gen] ⚠  {warning}", file=sys.stderr)
+        append_event(root, {"type": "company_index_rebuilt", "companies": result["companies"],
+                            "bytes": result["bytes"]})
         return True
-    except Exception as exc:  # noqa: BLE001 — 索引是派生展示件，绝不影响 APPROVED 状态
-        print(f"[index-gen] ⚠  索引重建失败（不影响 APPROVED 状态）: {exc}", file=sys.stderr)
+    except Exception as exc:
+        print(f"[index-gen] ⚠  索引重建失败: {exc}", file=sys.stderr)
         return False
 
 

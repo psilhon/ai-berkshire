@@ -112,6 +112,14 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(later["counts"], dict(revise=0, verify=2, collect=0, wait=1))
         self.assertEqual(later["tasks"][0]["days_to_due"], -1)
 
+    def test_combined_summary_and_agenda_match_separate_queries(self):
+        self.add("A", [(target(), {"sources": ["甲"]})])
+        self.write(self.manifest.name, self.entries)
+        day = date(2025, 10, 31)
+        result = summarize(self.manifest, day, include_agenda=True)
+        self.assertEqual(result.pop("agenda"), summarize(self.manifest, day, agenda=True))
+        self.assertEqual(result, summarize(self.manifest, day))
+
     def test_no_shared_companies(self):
         self.add("a", [(target(), {})])
         self.add("b", [(target(quarter=3), {})])

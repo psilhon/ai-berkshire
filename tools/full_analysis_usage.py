@@ -2,6 +2,11 @@
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
+if __package__:
+    from . import run_store
+else:
+    import run_store
+
 
 def cost_usd(value):
     if value is None:
@@ -63,6 +68,25 @@ def ledger_summary(records, manifest, receipt=None):
         raise ValueError(f"缓存记录 {count} 条，原始回执仅 {len(records)} 条，请核对账本")
     rows = records if receipt is None else [*records, receipt]
     return summarize(rows, manifest["run"]["run_id"])
+
+
+def from_run(root, manifest):
+    """仅从原始回执和派发事件算实际登记量。指令字节数与模型用量分开。"""
+    summary = ledger_summary(run_store.read_usage(root), manifest)
+    try:
+        events = [e for e in run_store.read_events(root) if e.get("type") == "work_leased"]
+    except (OSError, ValueError, AttributeError) as exc:
+        summary["dispatch_error"] = str(exc)
+        return summary
+    if events:
+        sizes = [e.get("methodology_bytes") for e in events]
+        complete = all(type(n) is int and n >= 0 for n in sizes)
+        summary["dispatch"] = {
+            "records": len(events),
+            "references": sum(e.get("methodology_mode") == "ref" for e in events) if complete else None,
+            "methodology_bytes": sum(sizes) if complete else None,
+        }
+    return summary
 
 
 def summarize(records, run_id):

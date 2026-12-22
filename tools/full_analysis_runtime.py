@@ -47,32 +47,18 @@ SUMMARY_REPORT = "SUMMARY.md"
 TZ_SHANGHAI = timezone(timedelta(hours=8))
 
 AUTHORIZATION_DIRECTIVE = """
-【全量运行授权信封 · full-analysis-internal/v1】
-本次 run 的启动请求已满足下列内部步骤原本要求的重复确认：
-1. 只读外部研究与数据查询；
-2. 仅在本次 run_root（{run_root}）内写入 attempt、证据与报告；
-3. 输出本次公司研究所需的分析结论。
-因此，方法论中只针对上述三类动作的独立 STOP/询问点视为已满足，继续执行，
-不要在每个 work unit 重复向用户确认。
-
-授权边界不扩张：不得据此执行 push、PR、publish、send、提交表单或任何外部写入；
-不得写出 run_root，不得读取或披露 secret、私人账本或敏感个人数据。
-遇到这些未授权动作时仍须停止并交回主上下文处理。
+本次 run 的启动请求已满足只读外部研究、run_root（{run_root}）内写入及研究结论的授权。
+同范围不重复确认。不得据此执行 push、PR、publish、send 或其他外部写入，
+不得越界写入、读取凭据或私人账本。未授权动作交回主上下文。
 """
 
-# 派发只说明实际操作。报告结构由当前单元的 report_guidance 决定，字段由生成器校验。
 SUBMISSION_DIRECTIVE = f"""
-【全量分析移交】
-按本单元的 report_guidance 组织自然章节。标明数据截止日、直接来源和仅供学习研究。
-用数据、对比和推理支撑结论，不堆字数。实质章节按每节至少 {SUBSTANTIVE_MIN_CHARS} 字判断，
-数量见 min_substantive_sections。多角色单元必须呈现分歧和交锋。
-仅写入本次 attempt 目录。报告通过 self-check 后，执行：
-python3 scripts/mk_result_bundle.py --run-root <run_root> --skill-id <skill_id> --work-unit-id <work_unit_id> --attempt-id <attempt_id> --report <attempt_dir>/report.md --status PASS
-按真实结果选择状态。lean-v1 下数组可为空，有事实时成对提供 --extra-evidence 与 --extra-sources。
-不适用时按生成器要求提供判定事实及来源。工具回执由 scripts/run_evidence_command.py 签发，禁止伪造。
-result.json 由生成器生成，禁止手写。字段示例为 "capability_records": []、"not_applicable": null，
-晋级前 "formal": false、"accepted": false。仅在生成器退出码为 0 时 submit-result。
-失败时报告原因，修正后重试或显式 mark-failed，不自动重派。
+按 report_guidance 组织章节，标明数据截止日、直接来源和仅供学习研究。
+每个实质章节至少 {SUBSTANTIVE_MIN_CHARS} 字，数量见 min_substantive_sections。多角色保留分歧和交锋。
+仅写本次 attempt。先 self-check，再用 scripts/mk_result_bundle.py 生成 result.json，禁止手写。
+lean-v1 下数组可为空，"capability_records": []、"not_applicable": null，晋级前 "accepted": false。
+如有事实则成对传 --extra-evidence 和 --extra-sources。不适用须有证据。成功才 submit-result，
+失败修正后重验或 mark-failed。执行回执由 scripts/run_evidence_command.py 签发。
 """
 
 
@@ -316,15 +302,41 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
         render_partial(run_root, "JOB_LIMIT")
         raise RuntimeErrorState(f"硬预算已达 {budget['hard_max']}，停止新派发")
     unit = candidates[0]
-    # 先读取方法论再更新状态。缺少契约或正文时不能把任务留在已派发状态。
+    material = _dispatch_material(run_root, state, unit, done_skills, methodology_mode)
+    attempt = unit["attempts"] + 1
+    attempt_id = f"attempt-{unit['work_unit_id']}-{attempt}"
+    unit.update({"status": "LEASED", "attempts": attempt})
+    budget["used"] += 1
+    state["concurrency"]["current"] = len(active) + 1
+    save_state(run_root, state)
+    event(run_root, "work_leased", work_unit_id=unit["work_unit_id"], attempt_id=attempt_id,
+          methodology_mode=methodology_mode, methodology_bytes=len(material["methodology_text"].encode()))
+    return {
+        "status": "LEASED",
+        "work_unit_id": unit["work_unit_id"],
+        "skill_id": unit["skill_id"],
+        "attempt_id": attempt_id,
+        **material,
+    }
+
+
+def _dispatch_material(run_root, state, unit, done_skills, methodology_mode):
+    """准备可序列化的只读派发材料。所有字段就绪后才允许改变调度状态。"""
     try:
         registry = load_contract(Path(state.get("registry_path") or DEFAULT_REGISTRY))
         skill = find_skill(registry, unit["skill_id"])
         spec = skill["spec_source"]
-        spec_text = (TOOLS_DIR.parent / spec).read_text(encoding="utf-8")
-    except (ContractError, KeyError, OSError, UnicodeError) as exc:
+        path = (TOOLS_DIR.parent / spec).resolve()
+        path.relative_to((TOOLS_DIR.parent / "skills").resolve())
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+        formal_path = skill["artifact"]["formal_path"]
+        roles = skill["roles"]
+        if not isinstance(roles, dict) or not formal_path:
+            raise ValueError("缺少角色或正式报告路径")
+    except (ContractError, KeyError, OSError, ValueError, TypeError) as exc:
         raise RuntimeErrorState(f"无法派发 {unit['skill_id']}：{exc}", code=2) from exc
-    if not spec_text.strip() or not skill.get("report_guidance"):
+    if not text.strip() or not skill.get("report_guidance"):
         raise RuntimeErrorState(f"{unit['skill_id']} 缺少方法论或报告指引", code=2)
     authorization = state.get("authorization") or registry["authorization_profile"]
     guidance = skill["report_guidance"]
@@ -333,10 +345,9 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
     methodology_ref = methodology_sha256 = None
     if methodology_mode == "ref":
         methodology_ref = spec
-        methodology_sha256 = hashlib.sha256(spec_text.encode("utf-8")).hexdigest()
+        methodology_sha256 = hashlib.sha256(raw).hexdigest()
     else:
-        methodology_text += spec_text + SUBMISSION_DIRECTIVE
-    roles = skill["roles"]
+        methodology_text += text + SUBMISSION_DIRECTIVE
     try:
         manifest = run_store.load_manifest(run_root)
     except run_store.RunStoreError as exc:
@@ -344,33 +355,17 @@ def _next_work_locked(run_root: Path, methodology_mode: str = "full") -> dict:
     shared = {"fact_count": len(manifest.get("facts", [])),
               "reports": references(manifest, done_skills)}
     methodology_text += "\n按 SKILLS-GUIDE.md 的共享研究规则使用 shared。先查已有事实，只补缺口，独立复核和反证照常进行。\n"
-    attempt = unit["attempts"] + 1
-    attempt_id = f"attempt-{unit['work_unit_id']}-{attempt}"
-    unit.update({"status": "LEASED", "attempts": attempt})
-    budget["used"] += 1
-    state["concurrency"]["current"] = len(active) + 1
-    save_state(run_root, state)
-    event(run_root, "work_leased", work_unit_id=unit["work_unit_id"], attempt_id=attempt_id)
     return {
-        "status": "LEASED",
-        "work_unit_id": unit["work_unit_id"],
-        "skill_id": unit["skill_id"],
-        "attempt_id": attempt_id,
         "methodology_path": spec,
         "report_guidance": guidance,
-        "formal_path": skill["artifact"]["formal_path"],
+        "formal_path": formal_path,
         "shared": shared,
         "methodology_text": methodology_text,
         "methodology_ref": methodology_ref,
         "methodology_sha256": methodology_sha256,
         "methodology_mode": methodology_mode,
-        # 校准路线（防凑数）：不把 min_bytes 具体数字暴露给执行 Agent——它是 Gate 的拒收
-        # 地板（挡空壳式坍塌），不是写作目标；奔字数写是凑数的根源。深度由 _substance_errors 实质校验保证。
-        "min_bytes": None,
-        "length_policy": (
-            "min_bytes 仅是拒收地板，不是写作目标；数据写到位、推理写透即止，"
-            "宁短勿水。深度由实质校验保证，详略由问题本身决定。"
-        ),
+        "min_bytes": None,  # 保留旧字段，避免把拒收下限误当作写作目标
+        "length_policy": "以数据、对比与论证决定篇幅，禁止凑字数。",
         "skill_type": skill.get("skill_type"),
         "min_substantive_sections": skill.get("min_substantive_sections"),
         "roles": roles,
@@ -486,7 +481,7 @@ def usage_summary(run_root: Path) -> dict:
     """查询只读原始回执，旧清单中缓存的合计可能把缺失值当作零。"""
     try:
         manifest = run_store.load_manifest(run_root)
-        return usage.ledger_summary(run_store.read_usage(run_root), manifest)
+        return usage.from_run(run_root, manifest)
     except (run_store.RunStoreError, OSError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeErrorState(f"usage 账本读取失败：{exc}") from exc
 

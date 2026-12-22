@@ -2,6 +2,7 @@
 """Unit tests for tools/ashare_data.py."""
 
 import argparse
+import inspect
 import os
 import subprocess
 import sys
@@ -25,6 +26,21 @@ def run_cli(*args):
         text=True,
         timeout=10,
     )
+
+
+class CommandRegistryTests(unittest.TestCase):
+    def test_cli_flags_match_the_registered_handler_argument_order(self):
+        parser = ashare_data.build_parser()
+        commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        self.assertEqual(len(commands.choices), 64)
+        for name, command in commands.choices.items():
+            with self.subTest(command=name):
+                handler = command.get_default("handler")
+                fields = command.get_default("params")
+                self.assertEqual(len(fields), len(set(fields)))
+                inspect.signature(handler).bind(*fields)
+                self.assertEqual(handler.__name__, "cmd_dividend_history" if name == "dividend"
+                                 else "cmd_" + name.replace("-", "_"))
 
 
 def _quote_raw():

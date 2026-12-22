@@ -680,6 +680,27 @@ def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
     return html
 
 
+def render_registered(root, manifest):
+    """复核已冻结 Markdown 后渲染，向调用方返回事件数据。"""
+    from full_analysis_status import progress, progress_label, summary_issue
+    from run_store import atomic_write_text
+
+    summary = (manifest.get("delivery") or {}).get("summary")
+    if issue := summary_issue(root, summary):
+        raise ValueError(f"总结未登记或文件有变动 {issue}")
+    source = root / summary["path"]
+    info = manifest.get("company") or {}
+    html = build_summary_page(
+        source.read_text(encoding="utf-8"), company=info.get("name", ""),
+        code=info.get("code", ""), as_of=manifest["run"].get("as_of", ""),
+        skill_count=len(manifest.get("skills", [])),
+        status=progress_label(progress(root, manifest)),
+    )
+    output = source.with_suffix(".html")
+    atomic_write_text(output, html)
+    return {"type": "html_generated", "path": output.name, "bytes": len(html.encode())}
+
+
 def main(argv=None) -> int:
     """为已保存的独立公司报告创建同名页面，保留源文件和既有页面。"""
     import argparse

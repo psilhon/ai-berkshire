@@ -89,7 +89,7 @@ python3 scripts/full_analysis.py doctor --run-root "$RUN_ROOT"
 
 `raw_status` 保留原始运行状态。历史记录中 `RUNNING` 也可能已经交付。HTML 显示生成时的状态，最新进度以 `status` 为准。运行 `python3 scripts/build_company_index.py` 可刷新 `local/Company/index.html`，保留原报告。
 
-用量统计只反映已登记数据，缺失值不能按零计算。比较同一标的多次运行的稳定性可用 `python3 scripts/full_analysis.py benchmark --run-roots "$RUN_A" "$RUN_B"`，其中两个变量分别指向实际运行目录。
+用量统计只反映已登记数据，缺失值不能按零计算。派发字节和实际费用分开显示，详见[用量口径](../SKILLS-GUIDE.md#报告抽检与用量统计)。比较同一标的多次运行的稳定性可用 `python3 scripts/full_analysis.py benchmark --run-roots "$RUN_A" "$RUN_B"`，其中两个变量分别指向实际运行目录。
 
 ## 本地工具和数据核验
 
@@ -166,4 +166,4 @@ python3 scripts/review.py register
 
 ## 环境检查
 
-在仓库根目录运行 `bash scripts/check.sh` 检查测试、技能规则、仓库内编排镜像、报告索引及全量契约。已安装仓库外同步器的机器可用 `python3 ~/.workbuddy/berkshire-skill-sync/sync.py --check` 核对用户级技能副本。检查通过不代表外部数据实时可用。
+在仓库根目录运行 `bash scripts/check.sh` 检查测试、技能规则、仓库内编排镜像、报告索引、已生成的研究首页及全量契约。已安装仓库外同步器的机器可用 `python3 ~/.workbuddy/berkshire-skill-sync/sync.py --check` 核对用户级技能副本。检查通过不代表外部数据实时可用。

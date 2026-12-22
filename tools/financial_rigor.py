@@ -45,8 +45,6 @@ def exact(value) -> Decimal:
     """Convert any numeric to exact Decimal, avoiding float traps."""
     if isinstance(value, Decimal):
         return value
-    if isinstance(value, float):
-        return Decimal(str(value))
     return Decimal(str(value))
 
 
@@ -752,7 +750,7 @@ def _json_three_scenario(price, eps, shares, growth, pe, years=3, currency=""):
 
 
 def _parse_values_dict(text):
-    """--json 路径: 解析 cross-validate 的 --values, 非法即 ValueError (由调用方转 ERROR)。"""
+    """文本与 JSON 共用。解析 cross-validate 的 --values, 非法即 ValueError (由调用方转 ERROR)。"""
     try:
         values = json.loads(text, parse_float=Decimal)
     except json.JSONDecodeError as e:
@@ -767,7 +765,7 @@ def _parse_values_dict(text):
 
 
 def _parse_values_list(text):
-    """--json 路径: 解析 benford 的 --values 数组。"""
+    """文本与 JSON 共用。解析 benford 的 --values 数组。"""
     try:
         values = json.loads(text, parse_float=Decimal)
     except json.JSONDecodeError as e:
@@ -1020,22 +1018,7 @@ Examples:
         sys.exit(0 if results else 2)
     elif args.command == "cross-validate":
         try:
-            # parse_float=Decimal: JSON 浮点直接进 Decimal, 杜绝 1e999 → inf
-            values = json.loads(args.values, parse_float=Decimal)
-        except json.JSONDecodeError as e:
-            print(f"❌ 参数错误: --values 不是有效 JSON: {e}")
-            sys.exit(2)
-        if not isinstance(values, dict):
-            print(f"❌ 参数错误: --values 必须是 JSON 对象 {{来源: 数值}}, "
-                  f"收到 {type(values).__name__}")
-            sys.exit(2)
-        # bool 是 int 子类, 必须显式排除
-        bad = [k for k, v in values.items()
-               if isinstance(v, bool) or not isinstance(v, (int, Decimal))]
-        if bad:
-            print(f"❌ 参数错误: --values 中这些来源的值不是数值: {', '.join(bad)}")
-            sys.exit(2)
-        try:
+            values = _parse_values_dict(args.values)
             outcome = cross_validate(args.field, values, args.unit, args.tolerance)
         except ValueError as e:
             print(f"❌ 参数错误: {e}")
@@ -1043,21 +1026,12 @@ Examples:
         sys.exit(0 if outcome["all_consistent"] else 1)
     elif args.command == "benford":
         try:
-            values = json.loads(args.values, parse_float=Decimal)
-        except json.JSONDecodeError as e:
-            print(f"❌ 参数错误: --values 不是有效 JSON: {e}")
+            result = benford_check(_parse_values_list(args.values))
+        except ValueError as e:
+            print(f"❌ 参数错误: {e}")
             sys.exit(2)
-        if not isinstance(values, list):
-            print(f"❌ 参数错误: --values 必须是 JSON 数组, 收到 {type(values).__name__}")
-            sys.exit(2)
-        bad = [str(v) for v in values
-               if isinstance(v, bool) or not isinstance(v, (int, Decimal))]
-        if bad:
-            print(f"❌ 参数错误: --values 含非数值元素: {', '.join(bad[:5])}")
-            sys.exit(2)
-        result = benford_check(values)
         if result is None:
-            sys.exit(2)  # 样本不足 → 证据不足
+            sys.exit(2)
         sys.exit(0 if result["is_conforming"] else 1)
     elif args.command == "calc":
         result = exact_calc(args.expr)

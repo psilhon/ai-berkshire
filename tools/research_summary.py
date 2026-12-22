@@ -51,14 +51,9 @@ def _matched(rows):
             "by_quarter": _groups(matched, "quarter")}
 
 
-def summarize(manifest, cutoff, *, agenda=False, include_values=False):
-    manifest = Path(manifest)
-    entries = json.loads(manifest.read_bytes())
-    if not isinstance(entries, list) or not entries:
-        raise ValueError("清单必须是非空数组")
-    panels = defaultdict(list)
-    tasks = []
-    seen_plans, seen_items = set(), set()
+def _read_plans(manifest, entries, cutoff):
+    """读取每对计划与观察，核对批次、公司、版本和登记日。"""
+    seen_plans = set()
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("清单每项须为对象")
@@ -76,6 +71,34 @@ def summarize(manifest, cutoff, *, agenda=False, include_values=False):
             raise ValueError("登记日晚于统计截止日")
         data = json.loads((manifest.parent / _label(entry, "observations")).read_bytes(),
                           parse_float=Decimal)
+        yield entry, company, plan, template, mode, data
+
+
+def _next_action(detail, awaiting):
+    if detail["id"] in awaiting:
+        return "revise"
+    return {"missing": "collect", "insufficient_sources": "verify",
+            "basis_mismatch": "verify", "pending": "wait"}.get(detail["status"])
+
+
+def _agenda(tasks, cutoff, plans):
+    order = ("revise", "verify", "collect", "wait")
+    tasks.sort(key=lambda t: (order.index(t["action"]), t["due"], t["company"], t["id"]))
+    counts = Counter(t["action"] for t in tasks)
+    return {"as_of": cutoff.isoformat(), "plans": plans,
+            "counts": {k: counts[k] for k in order}, "tasks": tasks}
+
+
+def summarize(manifest, cutoff, *, agenda=False, include_values=False, include_agenda=False):
+    manifest = Path(manifest)
+    entries = json.loads(manifest.read_bytes())
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("清单必须是非空数组")
+    panels = defaultdict(list)
+    tasks = []
+    seen_items = set()
+    for entry, company, plan, template, mode, data in _read_plans(manifest, entries, cutoff):
+        digest = template["plan_sha256"]
         details, scores, awaiting = rr.review_items(plan, template, data, cutoff)
         observed = rr.index(data) if include_values else {}
         awaiting = set(awaiting)
@@ -97,23 +120,14 @@ def summarize(manifest, cutoff, *, agenda=False, include_values=False):
                 if comparison not in ("unknown", "level", "yoy", "qoq"):
                     raise ValueError("旧计划的 legacy_comparison 无效")
             quarter = f"{due.year}Q{(due.month - 1) // 3 + 1}"
-            if agenda:
-                status = detail["status"]
-                if item["id"] in awaiting:
-                    action = "revise"
-                elif status == "missing":
-                    action = "collect"
-                elif status in ("insufficient_sources", "basis_mismatch"):
-                    action = "verify"
-                elif status == "pending":
-                    action = "wait"
-                else:
-                    action = None
+            if agenda or include_agenda:
+                action = _next_action(detail, awaiting)
                 if action:
                     tasks.append(dict(detail, action=action, company=company, mode=mode,
                                       series=series, due=due.isoformat(), days_to_due=(due - cutoff).days,
                                       plan=entry["plan"], observations=entry["observations"],
                                       plan_sha256=digest))
+            if agenda:
                 continue
             panels[mode, series, period, comparison].append({
                 "company": company, "quarter": quarter, "due": due.isoformat(),
@@ -132,18 +146,17 @@ def summarize(manifest, cutoff, *, agenda=False, include_values=False):
                     row["actual"] = observed[item["id"]]["actual"]
                     row["observed_on"] = observed[item["id"]]["observed_on"]
     if agenda:
-        order = ("revise", "verify", "collect", "wait")
-        tasks.sort(key=lambda t: (order.index(t["action"]), t["due"], t["company"], t["id"]))
-        counts = Counter(t["action"] for t in tasks)
-        return {"as_of": cutoff.isoformat(), "plans": len(entries),
-                "counts": {k: counts[k] for k in order}, "tasks": tasks}
+        return _agenda(tasks, cutoff, len(entries))
     result = []
     for (mode, series, period, comparison), rows in sorted(panels.items()):
         result.append({"mode": mode, "series": series, "period": period,
                        "comparison": comparison, "matched": _matched(rows),
                        "overall": _stats(rows), "by_quarter": _groups(rows, "quarter"),
                        "by_company": _groups(rows, "company"), "items": rows})
-    return {"as_of": cutoff.isoformat(), "plans": len(entries), "panels": result}
+    report = {"as_of": cutoff.isoformat(), "plans": len(entries), "panels": result}
+    if include_agenda:
+        report["agenda"] = _agenda(tasks, cutoff, len(entries))
+    return report
 
 
 def main():

@@ -125,8 +125,8 @@ def reviews(base, cutoff, warnings):
         batch = str(path.parent.relative_to(folder)) if path.parent != folder else "主清单"
         try:
             registry.entries(path, folder)
-            data = research_summary.summarize(path, cutoff)
-            agenda = research_summary.summarize(path, cutoff, agenda=True)
+            data = research_summary.summarize(path, cutoff, include_agenda=True)
+            agenda = data["agenda"]
         except (ValueError, OSError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
             warnings.append(f"复盘批次 {batch} 待核验 · {type(exc).__name__}")
             continue

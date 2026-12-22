@@ -236,7 +236,7 @@ def _usage_metrics(manifests: list[dict], roots: list[Path]) -> dict:
     for manifest, root in zip(manifests, roots):
         run_id = manifest["run"]["run_id"]
         try:
-            summary = usage.ledger_summary(run_store.read_usage(root), manifest)
+            summary = usage.from_run(root, manifest)
         except (OSError, ValueError) as exc:
             summary = {**usage.summarize([], run_id), "error": str(exc), "total_records": None}
         rows.append({"run_id": run_id, **summary})

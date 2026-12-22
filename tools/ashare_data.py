@@ -3752,373 +3752,155 @@ def cmd_run_level(target: str, level: str = "quick"):
 # CLI 入口
 # ---------------------------------------------------------------------------
 
-def main():
+def build_parser():
+    """按业务域注册命令，参数顺序同时决定函数入参顺序。"""
     parser = argparse.ArgumentParser(
-        description="A股数据工具 — 腾讯行情 + 东方财富财务数据",
+        description="A 股数据工具 · 公司行情、财务、公告与市场数据",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = parser.add_subparsers(dest="command")
 
-    p_quote = sub.add_parser("quote", help="实时行情")
-    p_quote.add_argument("code", help="股票代码，如 600519")
+    def add(name, handler, description, *fields):
+        command = sub.add_parser(name, help=description)
+        params = [command.add_argument(flag, **options).dest for flag, options in fields]
+        command.set_defaults(handler=handler, params=params)
 
-    p_fin = sub.add_parser("financials", help="核心财务数据（近5年）")
-    p_fin.add_argument("code", help="股票代码")
+    def field(flag, **options):
+        return flag, options
 
-    p_val = sub.add_parser("valuation", help="估值指标")
-    p_val.add_argument("code", help="股票代码")
+    code = field('code', help='股票代码')
+    trade_date = field('--date', default=None, help='交易日期 YYYYMMDD')
+    json_output = field('--json', action='store_true', help='JSON 输出')
+    limit_20 = field('--limit', type=int, default=20, help='返回数量，默认 20')
+    years_5 = field('--years', type=_positive_years, default=5, help='年度数量，默认 5')
+    latest_date = field('--date', default=None, help='交易日期 YYYYMMDD，默认最近交易日')
+    top_50 = field('--top', type=int, default=50, help='返回条数，默认 50')
+    ashare_code = field('code', help='A股代码')
 
-    p_search = sub.add_parser("search", help="搜索股票代码")
-    p_search.add_argument("keyword", help="公司名或关键词")
+    # 公司与行情
+    add("search", cmd_search, "搜索股票代码", field('keyword', help='公司名或关键词'))
+    add("quote", cmd_quote, "实时行情", field('code', help='股票代码，如 600519'))
+    add("hk-quote", cmd_hk_quote, "H股行情（Tushare hk_daily）", ashare_code)
+    add("ah-cross-check", cmd_ah_cross_check, "A+H交叉验证（Tushare hk_daily+daily_basic）",
+        ashare_code,
+        json_output)
+    add("history", cmd_history, "长期年度财务数据",
+        code,
+        field('--years', type=_positive_years, default=10, help='年度数量，默认 10，范围 1-50'))
+    add("equity-history", cmd_equity_history, "历史股本变动", code)
+    add("kline", cmd_kline, "前复权日线序列 独立历史价格源（Tushare daily+adj_factor）",
+        code,
+        field('--days', type=int, default=120, help='交易日窗口，默认 120'))
+    add("weekly", cmd_weekly, "周线行情（Tushare weekly）",
+        code,
+        field('--date', default=None, help='周结束日 YYYYMMDD'))
+    add("monthly", cmd_monthly, "月线行情（Tushare monthly）",
+        code,
+        field('--date', default=None, help='月结束日 YYYYMMDD'))
+    add("factors", cmd_factors, "量化因子 换手率/量比/PE分位（Tushare stk_factor_pro）", code, latest_date)
+    add("stk-factor", cmd_stk_factor, "技术因子基础版（Tushare stk_factor）", code, trade_date)
+    add("cyq-chips", cmd_cyq_chips, "每日筹码分布（Tushare cyq_perf）", code, trade_date)
+    add("pe-band", cmd_pe_band, "历史PE/PB分位（Tushare daily_basic）", code, years_5, json_output)
+    add("valuation", cmd_valuation, "估值指标", code)
+    add("run-level", cmd_run_level, "按取数级别串跑已就位命令（standalone 快查专用，不支持 core）",
+        field('target', help='六位代码或公司名（公司名先 search 定码）'),
+        field('--level', default='quick', help='取数级别 quick/enhanced/full，默认 quick；不支持 core（L1 由编排器 feeds 映射动态决定）'))
 
-    p_history = sub.add_parser("history", help="长期年度财务数据")
-    p_history.add_argument("code", help="股票代码")
-    p_history.add_argument(
-        "--years",
-        type=_positive_years,
-        default=10,
-        help="年度数量，默认 10，范围 1-50",
-    )
+    # 财务、分部与治理
+    add("financials", cmd_financials, "核心财务数据（近5年）", code)
+    add("income-stmt", cmd_income_stmt, "利润表原始数据（Tushare income）", code, years_5, json_output)
+    add("balance-sheet", cmd_balance_sheet, "资产负债表（Tushare balancesheet）", code, years_5, json_output)
+    add("cash-flow", cmd_cash_flow, "现金流量表（Tushare cashflow）", code, years_5, json_output)
+    add("ratios", cmd_ratios, "财务比率全景 ROE/ROA/ROIC/流动比等（Tushare fina_indicator）", code)
+    add("mainbz", cmd_mainbz, "主营业务构成 分产品/分地区（Tushare fina_mainbz — 分部独立第二源）", code)
+    add("audit", cmd_audit, "财务审计意见 是否标准无保留（Tushare fina_audit）", code)
+    add("express", cmd_express, "业绩快报 财报前早期业绩信号（Tushare express）", code)
+    add("dividend", cmd_dividend_history, "分红历史（Tushare dividend）", code)
+    add("management", cmd_management, "管理层薪酬持股（Tushare stk_rewards）", code)
+    add("managers", cmd_managers, "管理层履历 出生年/学历/任职起止（Tushare stk_managers）", code)
+    add("shareholders", cmd_shareholders, "十大股东结构（Tushare top10_holders）", code)
+    add("holder-num", cmd_holder_num, "股东户数趋势 筹码集中度（Tushare stk_holdernumber）", code)
+    add("peers", cmd_peers, "行业可比公司池 申万成员股（Tushare index_member_all）",
+        code,
+        field('--level', default='l3', choices=['l1', 'l2', 'l3'], help='申万级别，默认 l3（最精确）'))
+    add("industry-pe", cmd_industry_pe, "行业PE/PB基准（Tushare sw_daily）", code, json_output)
+    add("sector-peers", cmd_sector_peers, "同花顺概念成分股（Tushare ths_member）",
+        field('code', help='同花顺概念代码 如 885800.TI（半导体设备）'),
+        json_output)
 
-    p_equity = sub.add_parser("equity-history", help="历史股本变动")
-    p_equity.add_argument("code", help="股票代码")
+    # 公告、事件与研究
+    add("announcements", cmd_announcements, "公告列表", code, limit_20)
+    add("disclosure-calendar", cmd_disclosure_calendar, "披露日历（Tushare disclosure_date）", code)
+    add("news", cmd_news, "主要新闻（Tushare major_news）", limit_20)
+    add("cls-telegraph", cmd_cls_telegraph, "财联社实时电报 全市场快讯（本地签名零 key，L3 快讯）", top_50)
+    add("name-history", cmd_name_history, "历史证券名称变更（Tushare namechange）", code)
+    add("ird-interact", cmd_ird_interact, "互动易问答 投资者提问+公司回复（巨潮，L3 一手定性）",
+        code,
+        field('--limit', type=int, default=20, help='返回条数，默认 20'))
+    add("research-visits", cmd_research_visits, "机构调研记录（Tushare stk_surv）", code, limit_20)
+    add("report-list", cmd_report_list, "研报列表 个股/行业（东财 reportapi，L3 研报）",
+        field('code', nargs='?', default=None, help='股票代码（个股研报；缺省需配合 --industry）'),
+        field('--industry', default=None, help='东财行业码（如 1238=IT服务Ⅱ），指定则查行业研报 qType=1'),
+        field('--limit', type=int, default=30, help='返回条数，默认 30'))
+    add("analyst-reports", cmd_analyst_reports, "券商研报 目标价/评级/EPS（Tushare report_rc）", code, limit_20)
+    add("broker-recommend", cmd_broker_recommend, "券商月度金股推荐（Tushare broker_recommend）",
+        field('--month', default=None, help='月份 YYYYMM'))
+    add("consensus", cmd_consensus, "业绩预告（Tushare forecast — 公司盈利指引）", code)
+    add("insider-trades", cmd_insider_trades, "股东增减持（Tushare stk_holdertrade）", code, limit_20)
+    add("repurchase", cmd_repurchase, "股票回购 进度/数量/金额（Tushare repurchase）", code)
+    add("pledge", cmd_pledge, "股权质押 比例趋势/治理风险（Tushare pledge_stat）", code)
+    add("unblock", cmd_unblock, "限售股解禁（Tushare share_float）",
+        code,
+        field('--end-date', default=None, help='截止日期 YYYYMMDD'),
+        field('--limit', type=int, default=10, help='返回条数'))
+    add("suspend", cmd_suspend, "停复牌信息（Tushare suspend_d）",
+        field('--date', default=None, help='交易日期 YYYYMMDD，默认最近'))
 
-    p_signals = sub.add_parser("signals", help="龙虎榜、资金流、解禁、融资融券")
-    p_signals.add_argument("code", help="股票代码")
-    p_signals.add_argument("--date", default=None, help="交易日期 YYYY-MM-DD")
+    # 市场、资金与情绪
+    add("macro", cmd_macro, "宏观经济指标 GDP/CPI/M2/Shibor（Tushare cn_*）",
+        field('indicator', choices=['gdp', 'cpi', 'm2', 'shibor'], help='指标: gdp/cpi/m2/shibor'),
+        field('--period', default=None, help='期间 YYYY/YYYYMM，默认最近'))
+    add("signals", cmd_signals, "龙虎榜、资金流、解禁、融资融券",
+        code,
+        field('--date', default=None, help='交易日期 YYYY-MM-DD'))
+    add("index-val", cmd_index_val, "大盘估值分位 PE/PB历史分位（Tushare index_dailybasic）",
+        field('index', nargs='?', default='hs300', help='指数别名 hs300/zz500/sse/cyb… 或指数代码，默认 hs300'))
+    add("money-flow", cmd_money_flow, "个股资金流向 主力/散户（Tushare moneyflow）", code, latest_date)
+    add("sector-flow", cmd_sector_flow, "板块资金流向（Tushare moneyflow_ths/moneyflow_dc）",
+        field('--source', default='ths', choices=['ths', 'dc'], help='数据源 ths/dc，默认 ths'),
+        trade_date)
+    add("north-hold", cmd_north_hold, "北向持股趋势 外资情绪（Tushare hk_hold）", code)
+    add("hsgt-flow", cmd_hsgt_flow, "沪深港通资金流向 北向/南向（Tushare moneyflow_hsgt）", trade_date)
+    add("hsgt-top10", cmd_hsgt_top10, "沪深港通十大成交股（Tushare hsgt_top10）", trade_date)
+    add("margin", cmd_margin, "融资融券 余额/明细（Tushare margin/margin_detail）",
+        field('code', nargs='?', default=None, help='股票代码（缺省查全市场汇总）'),
+        trade_date)
+    add("block-trade", cmd_block_trade, "大宗交易（Tushare block_trade）", code, trade_date)
+    add("limit-price", cmd_limit_price, "涨跌停价格（Tushare stk_limit）", code, trade_date)
+    add("limit-list", cmd_limit_list, "涨跌停清单（Tushare limit_list_d）", trade_date)
+    add("top-list", cmd_top_list, "龙虎榜（Tushare top_list）", trade_date)
+    add("ths-hot", cmd_ths_hot, "市场热度榜：同花顺热榜/东财人气榜（零依赖）+ Tushare 备用",
+        field('--period', default='hour', choices=['hour', 'day'], help='热度周期 hour/day（默认 hour，仅零依赖路径使用）'),
+        field('--date', default=None, help='交易日期 YYYYMMDD（仅 Tushare 回退使用）'),
+        top_50)
+    add("limit-pool", cmd_limit_pool, "涨停生态池：涨停/炸板/跌停/昨涨停（东财 push2ex）",
+        field('--date', default=None, help='交易日期 YYYYMMDD（默认今天）'))
+    add("monitor-pool", cmd_monitor_pool, "重点监控池：风险警示/重点监控名单（东财）",
+        field('--date', default=None, help='过滤监控窗口的日期 YYYYMMDD（默认今天）'))
+    add("anomaly-pool", cmd_anomaly_pool, "日内异动池：严重异常波动明细（东财 dycalchis）",
+        field('--date', default=None, help='交易日期 YYYYMMDD（默认今天；接口返回最近交易日）'))
 
-    p_ann = sub.add_parser("announcements", help="公告列表")
-    p_ann.add_argument("code", help="股票代码")
-    p_ann.add_argument("--limit", type=int, default=20, help="返回数量，默认 20")
+    return parser
 
-    # Phase 0: 三大报表 — 原始财务报表独立交叉验证源
-    p_income = sub.add_parser("income-stmt", help="利润表原始数据（Tushare income）")
-    p_income.add_argument("code", help="股票代码")
-    p_income.add_argument("--years", type=_positive_years, default=5, help="年度数量，默认 5")
-    p_income.add_argument("--json", action="store_true", help="JSON 输出")
 
-    p_bs = sub.add_parser("balance-sheet", help="资产负债表（Tushare balancesheet）")
-    p_bs.add_argument("code", help="股票代码")
-    p_bs.add_argument("--years", type=_positive_years, default=5, help="年度数量，默认 5")
-    p_bs.add_argument("--json", action="store_true", help="JSON 输出")
-
-    p_cf = sub.add_parser("cash-flow", help="现金流量表（Tushare cashflow）")
-    p_cf.add_argument("code", help="股票代码")
-    p_cf.add_argument("--years", type=_positive_years, default=5, help="年度数量，默认 5")
-    p_cf.add_argument("--json", action="store_true", help="JSON 输出")
-
-    # Phase 0b: 资金面+量化因子
-    p_mf = sub.add_parser("money-flow", help="个股资金流向 主力/散户（Tushare moneyflow）")
-    p_mf.add_argument("code", help="股票代码")
-    p_mf.add_argument("--date", default=None, help="交易日期 YYYYMMDD，默认最近交易日")
-
-    p_factor = sub.add_parser("factors", help="量化因子 换手率/量比/PE分位（Tushare stk_factor_pro）")
-    p_factor.add_argument("code", help="股票代码")
-    p_factor.add_argument("--date", default=None, help="交易日期 YYYYMMDD，默认最近交易日")
-
-    # Phase 0c: 同花顺概念板块
-    p_ths = sub.add_parser("sector-peers", help="同花顺概念成分股（Tushare ths_member）")
-    p_ths.add_argument("code", help="同花顺概念代码 如 885800.TI（半导体设备）")
-    p_ths.add_argument("--json", action="store_true", help="JSON 输出")
-
-    # Phase 0d: 宏观数据
-    p_macro = sub.add_parser("macro", help="宏观经济指标 GDP/CPI/M2/Shibor（Tushare cn_*）")
-    p_macro.add_argument("indicator", choices=["gdp", "cpi", "m2", "shibor"],
-                         help="指标: gdp/cpi/m2/shibor")
-    p_macro.add_argument("--period", default=None, help="期间 YYYY/YYYYMM，默认最近")
-
-    # Phase 0e: 历史更名
-    p_nc = sub.add_parser("name-history", help="历史证券名称变更（Tushare namechange）")
-    p_nc.add_argument("code", help="股票代码")
-
-    # Tier 1: 行情扩展
-    p_lp = sub.add_parser("limit-price", help="涨跌停价格（Tushare stk_limit）")
-    p_lp.add_argument("code", help="股票代码")
-    p_lp.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_sus = sub.add_parser("suspend", help="停复牌信息（Tushare suspend_d）")
-    p_sus.add_argument("--date", default=None, help="交易日期 YYYYMMDD，默认最近")
-
-    p_w = sub.add_parser("weekly", help="周线行情（Tushare weekly）")
-    p_w.add_argument("code", help="股票代码")
-    p_w.add_argument("--date", default=None, help="周结束日 YYYYMMDD")
-
-    p_m = sub.add_parser("monthly", help="月线行情（Tushare monthly）")
-    p_m.add_argument("code", help="股票代码")
-    p_m.add_argument("--date", default=None, help="月结束日 YYYYMMDD")
-
-    # Tier 1: 特色/特色
-    p_br = sub.add_parser("broker-recommend", help="券商月度金股推荐（Tushare broker_recommend）")
-    p_br.add_argument("--month", default=None, help="月份 YYYYMM")
-
-    p_cyq = sub.add_parser("cyq-chips", help="每日筹码分布（Tushare cyq_perf）")
-    p_cyq.add_argument("code", help="股票代码")
-    p_cyq.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_sf = sub.add_parser("stk-factor", help="技术因子基础版（Tushare stk_factor）")
-    p_sf.add_argument("code", help="股票代码")
-    p_sf.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    # Tier 1: 打板专题
-    p_ll = sub.add_parser("limit-list", help="涨跌停清单（Tushare limit_list_d）")
-    p_ll.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_tl = sub.add_parser("top-list", help="龙虎榜（Tushare top_list）")
-    p_tl.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_hot = sub.add_parser(
-        "ths-hot",
-        help="市场热度榜：同花顺热榜/东财人气榜（零依赖）+ Tushare 备用",
-    )
-    p_hot.add_argument(
-        "--period", default="hour", choices=["hour", "day"],
-        help="热度周期 hour/day（默认 hour，仅零依赖路径使用）",
-    )
-    p_hot.add_argument("--date", default=None, help="交易日期 YYYYMMDD（仅 Tushare 回退使用）")
-    p_hot.add_argument("--top", type=int, default=50, help="返回条数，默认 50")
-
-    # Tier 1: 打板三件套（L2，东财免费源，全市场级）
-    p_lp = sub.add_parser("limit-pool", help="涨停生态池：涨停/炸板/跌停/昨涨停（东财 push2ex）")
-    p_lp.add_argument("--date", default=None, help="交易日期 YYYYMMDD（默认今天）")
-    p_mp = sub.add_parser("monitor-pool", help="重点监控池：风险警示/重点监控名单（东财）")
-    p_mp.add_argument("--date", default=None, help="过滤监控窗口的日期 YYYYMMDD（默认今天）")
-    p_ap = sub.add_parser("anomaly-pool", help="日内异动池：严重异常波动明细（东财 dycalchis）")
-    p_ap.add_argument("--date", default=None, help="交易日期 YYYYMMDD（默认今天；接口返回最近交易日）")
-
-    # Tier 1: L3 一手定性 / 快讯 / 研报层（零鉴权免费源，需求拉动：消费方 skill 调用）
-    p_ird = sub.add_parser("ird-interact", help="互动易问答 投资者提问+公司回复（巨潮，L3 一手定性）")
-    p_ird.add_argument("code", help="股票代码")
-    p_ird.add_argument("--limit", type=int, default=20, help="返回条数，默认 20")
-
-    p_cls = sub.add_parser("cls-telegraph", help="财联社实时电报 全市场快讯（本地签名零 key，L3 快讯）")
-    p_cls.add_argument("--top", type=int, default=50, help="返回条数，默认 50")
-
-    p_rl = sub.add_parser("report-list", help="研报列表 个股/行业（东财 reportapi，L3 研报）")
-    p_rl.add_argument("code", nargs="?", default=None, help="股票代码（个股研报；缺省需配合 --industry）")
-    p_rl.add_argument("--industry", default=None, help="东财行业码（如 1238=IT服务Ⅱ），指定则查行业研报 qType=1")
-    p_rl.add_argument("--limit", type=int, default=30, help="返回条数，默认 30")
-
-    # Tier 1: 参考数据
-    p_ub = sub.add_parser("unblock", help="限售股解禁（Tushare share_float）")
-    p_ub.add_argument("code", help="股票代码")
-    p_ub.add_argument("--end-date", default=None, help="截止日期 YYYYMMDD")
-    p_ub.add_argument("--limit", type=int, default=10, help="返回条数")
-
-    p_bt = sub.add_parser("block-trade", help="大宗交易（Tushare block_trade）")
-    p_bt.add_argument("code", help="股票代码")
-    p_bt.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    # Tier 1b: 券商研报/北向资金/融资融券/板块资金流
-    p_ar = sub.add_parser("analyst-reports", help="券商研报 目标价/评级/EPS（Tushare report_rc）")
-    p_ar.add_argument("code", help="股票代码")
-    p_ar.add_argument("--limit", type=int, default=20, help="返回数量，默认 20")
-
-    p_hf = sub.add_parser("hsgt-flow", help="沪深港通资金流向 北向/南向（Tushare moneyflow_hsgt）")
-    p_hf.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_ht = sub.add_parser("hsgt-top10", help="沪深港通十大成交股（Tushare hsgt_top10）")
-    p_ht.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_sf = sub.add_parser("sector-flow", help="板块资金流向（Tushare moneyflow_ths/moneyflow_dc）")
-    p_sf.add_argument("--source", default="ths", choices=["ths", "dc"], help="数据源 ths/dc，默认 ths")
-    p_sf.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    p_mg = sub.add_parser("margin", help="融资融券 余额/明细（Tushare margin/margin_detail）")
-    p_mg.add_argument("code", nargs="?", default=None, help="股票代码（缺省查全市场汇总）")
-    p_mg.add_argument("--date", default=None, help="交易日期 YYYYMMDD")
-
-    # Phase 1: Tushare 10,000积分增强命令
-    p_pe = sub.add_parser("pe-band", help="历史PE/PB分位（Tushare daily_basic）")
-    p_pe.add_argument("code", help="股票代码")
-    p_pe.add_argument("--years", type=_positive_years, default=5, help="年度数量，默认 5")
-    p_pe.add_argument("--json", action="store_true", help="JSON 输出")
-
-    p_surv = sub.add_parser("research-visits", help="机构调研记录（Tushare stk_surv）")
-    p_surv.add_argument("code", help="股票代码")
-    p_surv.add_argument("--limit", type=int, default=20, help="返回数量，默认 20")
-
-    p_trades = sub.add_parser("insider-trades", help="股东增减持（Tushare stk_holdertrade）")
-    p_trades.add_argument("code", help="股票代码")
-    p_trades.add_argument("--limit", type=int, default=20, help="返回数量，默认 20")
-
-    # Phase 2: Tushare 增强命令
-    p_fcst = sub.add_parser("consensus", help="业绩预告（Tushare forecast — 公司盈利指引）")
-    p_fcst.add_argument("code", help="股票代码")
-
-    p_sh = sub.add_parser("shareholders", help="十大股东结构（Tushare top10_holders）")
-    p_sh.add_argument("code", help="股票代码")
-
-    p_div = sub.add_parser("dividend", help="分红历史（Tushare dividend）")
-    p_div.add_argument("code", help="股票代码")
-
-    p_mgmt = sub.add_parser("management", help="管理层薪酬持股（Tushare stk_rewards）")
-    p_mgmt.add_argument("code", help="股票代码")
-
-    # P1: Industry benchmark
-    p_ind = sub.add_parser("industry-pe", help="行业PE/PB基准（Tushare sw_daily）")
-    p_ind.add_argument("code", help="股票代码")
-    p_ind.add_argument("--json", action="store_true", help="JSON 输出")
-
-    # P2: News + disclosure
-    p_news = sub.add_parser("news", help="主要新闻（Tushare major_news）")
-    p_news.add_argument("--limit", type=int, default=20, help="返回数量，默认 20")
-
-    p_dcal = sub.add_parser("disclosure-calendar", help="披露日历（Tushare disclosure_date）")
-    p_dcal.add_argument("code", help="股票代码")
-
-    # P3: HK stock
-    p_hk = sub.add_parser("hk-quote", help="H股行情（Tushare hk_daily）")
-    p_hk.add_argument("code", help="A股代码")
-
-    p_ah = sub.add_parser("ah-cross-check", help="A+H交叉验证（Tushare hk_daily+daily_basic）")
-    p_ah.add_argument("code", help="A股代码")
-    p_ah.add_argument("--json", action="store_true", help="JSON 输出")
-
-    # Tier 1 缺口补齐命令
-    p_mainbz = sub.add_parser("mainbz", help="主营业务构成 分产品/分地区（Tushare fina_mainbz — 分部独立第二源）")
-    p_mainbz.add_argument("code", help="股票代码")
-
-    p_managers = sub.add_parser("managers", help="管理层履历 出生年/学历/任职起止（Tushare stk_managers）")
-    p_managers.add_argument("code", help="股票代码")
-
-    p_repo = sub.add_parser("repurchase", help="股票回购 进度/数量/金额（Tushare repurchase）")
-    p_repo.add_argument("code", help="股票代码")
-
-    p_pledge = sub.add_parser("pledge", help="股权质押 比例趋势/治理风险（Tushare pledge_stat）")
-    p_pledge.add_argument("code", help="股票代码")
-
-    p_express = sub.add_parser("express", help="业绩快报 财报前早期业绩信号（Tushare express）")
-    p_express.add_argument("code", help="股票代码")
-
-    p_kline = sub.add_parser("kline", help="前复权日线序列 独立历史价格源（Tushare daily+adj_factor）")
-    p_kline.add_argument("code", help="股票代码")
-    p_kline.add_argument("--days", type=int, default=120, help="交易日窗口，默认 120")
-
-    # Tier 2 缺口补齐命令
-    p_audit = sub.add_parser("audit", help="财务审计意见 是否标准无保留（Tushare fina_audit）")
-    p_audit.add_argument("code", help="股票代码")
-
-    p_hnum = sub.add_parser("holder-num", help="股东户数趋势 筹码集中度（Tushare stk_holdernumber）")
-    p_hnum.add_argument("code", help="股票代码")
-
-    p_ratios = sub.add_parser("ratios", help="财务比率全景 ROE/ROA/ROIC/流动比等（Tushare fina_indicator）")
-    p_ratios.add_argument("code", help="股票代码")
-
-    p_peers = sub.add_parser("peers", help="行业可比公司池 申万成员股（Tushare index_member_all）")
-    p_peers.add_argument("code", help="股票代码")
-    p_peers.add_argument("--level", default="l3", choices=["l1", "l2", "l3"],
-                         help="申万级别，默认 l3（最精确）")
-
-    p_north = sub.add_parser("north-hold", help="北向持股趋势 外资情绪（Tushare hk_hold）")
-    p_north.add_argument("code", help="股票代码")
-
-    p_idxval = sub.add_parser("index-val", help="大盘估值分位 PE/PB历史分位（Tushare index_dailybasic）")
-    p_idxval.add_argument("index", nargs="?", default="hs300",
-                          help="指数别名 hs300/zz500/sse/cyb… 或指数代码，默认 hs300")
-
-    # 取数级别串跑（仅 standalone 快查，不进 full-company-analysis-workbuddy 主管线）
-    p_level = sub.add_parser(
-        "run-level",
-        help="按取数级别串跑已就位命令（standalone 快查专用，不支持 core）",
-    )
-    p_level.add_argument("target", help="六位代码或公司名（公司名先 search 定码）")
-    p_level.add_argument(
-        "--level",
-        default="quick",
-        help="取数级别 quick/enhanced/full，默认 quick；"
-             "不支持 core（L1 由编排器 feeds 映射动态决定）",
-    )
-
+def main():
+    parser = build_parser()
     args = parser.parse_args()
-
     if not args.command:
         parser.print_help()
         sys.exit(1)
-
-    cmds = {
-        "quote": lambda: cmd_quote(args.code),
-        "financials": lambda: cmd_financials(args.code),
-        "valuation": lambda: cmd_valuation(args.code),
-        "search": lambda: cmd_search(args.keyword),
-        "history": lambda: cmd_history(args.code, args.years),
-        "equity-history": lambda: cmd_equity_history(args.code),
-        "signals": lambda: cmd_signals(args.code, args.date),
-        "announcements": lambda: cmd_announcements(args.code, args.limit),
-        # Phase 1: Tushare 10,000积分增强命令
-        "pe-band": lambda: cmd_pe_band(args.code, args.years, args.json),
-        "research-visits": lambda: cmd_research_visits(args.code, args.limit),
-        "insider-trades": lambda: cmd_insider_trades(args.code, args.limit),
-        # Phase 2: Tushare 增强命令
-        "consensus": lambda: cmd_consensus(args.code),
-        "shareholders": lambda: cmd_shareholders(args.code),
-        "dividend": lambda: cmd_dividend_history(args.code),
-        "management": lambda: cmd_management(args.code),
-        # P1: Industry benchmark
-        "industry-pe": lambda: cmd_industry_pe(args.code, args.json),
-        # P2: News + disclosure
-        "news": lambda: cmd_news(args.limit),
-        "disclosure-calendar": lambda: cmd_disclosure_calendar(args.code),
-        # P3: HK stock
-        "hk-quote": lambda: cmd_hk_quote(args.code),
-        "ah-cross-check": lambda: cmd_ah_cross_check(args.code, args.json),
-        # Tier 1 缺口补齐
-        "mainbz": lambda: cmd_mainbz(args.code),
-        "managers": lambda: cmd_managers(args.code),
-        "repurchase": lambda: cmd_repurchase(args.code),
-        "pledge": lambda: cmd_pledge(args.code),
-        "express": lambda: cmd_express(args.code),
-        "kline": lambda: cmd_kline(args.code, args.days),
-        # Tier 2 缺口补齐
-        "audit": lambda: cmd_audit(args.code),
-        "holder-num": lambda: cmd_holder_num(args.code),
-        "ratios": lambda: cmd_ratios(args.code),
-        "peers": lambda: cmd_peers(args.code, args.level),
-        "north-hold": lambda: cmd_north_hold(args.code),
-        "index-val": lambda: cmd_index_val(args.index),
-        # Phase 0: 三大报表+资金面+概念+宏观+更名+因子
-        "income-stmt": lambda: cmd_income_stmt(args.code, args.years, args.json),
-        "balance-sheet": lambda: cmd_balance_sheet(args.code, args.years, args.json),
-        "cash-flow": lambda: cmd_cash_flow(args.code, args.years, args.json),
-        "money-flow": lambda: cmd_money_flow(args.code, args.date),
-        "factors": lambda: cmd_factors(args.code, args.date),
-        "sector-peers": lambda: cmd_sector_peers(args.code, args.json),
-        "macro": lambda: cmd_macro(args.indicator, args.period),
-        "name-history": lambda: cmd_name_history(args.code),
-        # Tier 1: 行情
-        "limit-price": lambda: cmd_limit_price(args.code, args.date),
-        "suspend": lambda: cmd_suspend(args.date),
-        "weekly": lambda: cmd_weekly(args.code, args.date),
-        "monthly": lambda: cmd_monthly(args.code, args.date),
-        # Tier 1: 特色
-        "broker-recommend": lambda: cmd_broker_recommend(args.month),
-        "cyq-chips": lambda: cmd_cyq_chips(args.code, args.date),
-        "stk-factor": lambda: cmd_stk_factor(args.code, args.date),
-        # Tier 1: 打板
-        "limit-list": lambda: cmd_limit_list(args.date),
-        "top-list": lambda: cmd_top_list(args.date),
-        "ths-hot": lambda: cmd_ths_hot(args.period, args.date, args.top),
-        # Tier 1: 打板三件套（L2，东财免费源）
-        "limit-pool": lambda: cmd_limit_pool(args.date),
-        "monitor-pool": lambda: cmd_monitor_pool(args.date),
-        "anomaly-pool": lambda: cmd_anomaly_pool(args.date),
-        # Tier 1: L3 一手定性 / 快讯 / 研报层（零鉴权免费源）
-        "ird-interact": lambda: cmd_ird_interact(args.code, args.limit),
-        "cls-telegraph": lambda: cmd_cls_telegraph(args.top),
-        "report-list": lambda: cmd_report_list(args.code, args.industry, args.limit),
-        # Tier 1: 参考
-        "unblock": lambda: cmd_unblock(args.code, args.end_date, args.limit),
-        "block-trade": lambda: cmd_block_trade(args.code, args.date),
-        # Tier 1b: 券商研报/北向资金/融资融券/板块资金流
-        "analyst-reports": lambda: cmd_analyst_reports(args.code, args.limit),
-        "hsgt-flow": lambda: cmd_hsgt_flow(args.date),
-        "hsgt-top10": lambda: cmd_hsgt_top10(args.date),
-        "sector-flow": lambda: cmd_sector_flow(args.source, args.date),
-        "margin": lambda: cmd_margin(args.code, args.date),
-        # 取数级别串跑（standalone 快查专用）
-        "run-level": lambda: cmd_run_level(args.target, args.level),
-    }
     try:
-        outcome = cmds[args.command]()
+        outcome = args.handler(*(getattr(args, key) for key in args.params))
     except ValueError as exc:
         print(f"❌ 参数错误: {exc}", file=sys.stderr)
         sys.exit(2)
