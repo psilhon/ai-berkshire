@@ -1380,10 +1380,18 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     # 生成 HTML 版总结报告（APPROVED 后自动执行，非阻断——失败不影响准出）
     if manifest["run"]["status"] == "APPROVED":
         _generate_summary_html(root, manifest)
+    # 草稿是派生件，异常在准出回执中显式报告，不改变已完成的评审。
+    try:
+        import research_draft
+        draft_info = research_draft.generate(root, manifest)
+    except Exception as exc:
+        draft_info = {"status": "error", "reason": str(exc)}
+        print(f"[research-draft] {exc}", file=sys.stderr)
     # 健康体检（advisory，非阻断）：把"过了闸门但仍可能坍塌"的执行退化指纹显性化。
     # 永不影响准出与退出码——任何异常都被捕获并记录 doctor_unavailable，绝不静默。
     doctor_info = _run_doctor_advisory(root, Path(args.registry))
     print(json.dumps({"run_root": str(root), "status": manifest["run"]["status"],
+                      "research_draft": draft_info,
                       "doctor_status": doctor_info["status"],
                       "doctor_verdict": doctor_info["verdict"],
                       "review_status": review_info["status"],

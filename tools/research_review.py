@@ -113,9 +113,16 @@ def plan_template(raw):
             low, high = row.get("low"), row.get("high")
             if (low is None and high is None) or (kind == "valuation" and None in (low, high)):
                 raise ValueError(f"{key} 缺少区间边界")
-            if (number(low) if low is not None else Decimal("-Infinity")) > (
-                    number(high) if high is not None else Decimal("Infinity")):
+            for bound in ("low", "high"):
+                flag = row.get(bound + "_exclusive", False)
+                if type(flag) is not bool or (flag and row.get(bound) is None):
+                    raise ValueError(f"{key} {bound}_exclusive 需为布尔值且排除端点时必须有对应边界")
+            left = number(low) if low is not None else Decimal("-Infinity")
+            right = number(high) if high is not None else Decimal("Infinity")
+            if left > right:
                 raise ValueError(f"{key} 下限大于上限")
+            if left == right and (row.get("low_exclusive") or row.get("high_exclusive")):
+                raise ValueError(f"{key} 区间为空")
         elif kind == "risk":
             if type(row["flagged"]) is not bool:
                 raise ValueError("风险预警 flagged 须为布尔值")
@@ -144,6 +151,19 @@ def plan_mode(plan):
     return mode
 
 
+def range_position(row, actual):
+    """返回 -1、0、1，分别表示未过下界、在区间内、越过上界。"""
+    if row.get("low") is not None:
+        low = number(row["low"])
+        if actual < low or (actual == low and row.get("low_exclusive")):
+            return -1
+    if row.get("high") is not None:
+        high = number(row["high"])
+        if actual > high or (actual == high and row.get("high_exclusive")):
+            return 1
+    return 0
+
+
 def _score(row, obs, metrics):
     kind, actual = row["kind"], obs["actual"]
     if kind == "risk":
@@ -165,8 +185,7 @@ def _score(row, obs, metrics):
         excess = actual - number(obs["benchmark_pct"])
         metrics["excess_pp"].append(excess)
         return {"excess_pp": excess}
-    hit = ((row.get("low") is None or number(row["low"]) <= actual)
-           and (row.get("high") is None or actual <= number(row["high"])))
+    hit = range_position(row, actual) == 0
     metrics["assumption_hit_pct" if kind == "assumption" else "valuation_coverage_pct"].append(100 * hit)
     return {"in_range": hit}
 

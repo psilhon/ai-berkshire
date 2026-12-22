@@ -31,6 +31,16 @@ review-cadence: per-release
 
 ## 执行流程
 
+### 全量运行的复盘草稿
+
+全量分析的建立和追踪模式都在本次论文末尾写一个 `research-plan` 围栏代码块。只放 `items`，逐项对应正文明确提出的未来假设。每项采用 `docs/research-review.md` 的 v2 字段，并补充稳定的 `series` 指标组。同一指标不同观察期使用不同 ID。仅有定性判断时写 `{"items":[]}`，在正文说明原因，不补造阈值。以下为合成格式示例，实际执行时替换全部示例值和证据。
+
+```research-plan
+{"items":[{"id":"A1","series":"product_gross_margin","metric":"示例公司产品甲单季毛利率","kind":"assumption","low":"30","due":"2027-03-31","basis":{"currency":"CNY","unit":"%","period":"quarter","start":"2027-01-01","comparison":"level","scope":"产品甲毛利除以该产品收入"},"availability":"watch_only","evidence":"季报未拆分产品甲成本，无法用合并数据核验"}]}
+```
+
+全量运行由 `finalize` 准出后自动提取草稿。不要另写登记文件或观察模板，不要填入观察结果，不把草稿称为已登记。下文 A5 的独立写入步骤仅用于独立运行。
+
 ### 第一步：判断操作模式
 
 先执行 `date`，在报告头标明数据截止日。独立研究检查 `local/reports/{公司名}/{公司名}-thesis.md`，兼容旧路径 `local/reports/{公司名}-thesis.md`。仅旧文件存在时沿用原路径，两份并存且内容不同时确认使用哪一份，不自动合并。下称「论文路径」。全量运行遵循派发包的正式产物路径和授权范围。

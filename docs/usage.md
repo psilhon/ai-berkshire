@@ -1,0 +1,117 @@
+# AI Berkshire 使用指南
+
+本项目用于投资研究、证据核验和事后复盘。研究流程由 WorkBuddy 驱动，本地 Python 工具负责取数、计算、登记、检查和汇总。仅供学习研究，不提供自动交易功能。
+
+## 第一次使用
+
+当前机器已配置 WorkBuddy 时，直接在 **WorkBuddy 对话框**中逐条输入以下示例。每次只运行需要的步骤。股票名称和代码仅作操作演示。
+
+1. 先试 `/quality-screen 格力电器,美的集团`，查看哪些指标通过、哪些数据缺失。
+2. 需要深入理解一家时，输入 `/investment-research 格力电器 000651.SZ`，要求列出主要假设、反证与数据截止日。
+3. 对原始报表有疑问时，输入 `/earnings-review 格力电器 2025年报`，核查利润、现金流和附注。
+4. 想持续验证判断时，输入 `/thesis-tracker 格力电器 建立论文`，明确要求起草量化复盘计划。核对每项口径后决定是否保存。
+5. 后续披露时，输入 `/thesis-tracker 格力电器 季度检查`，提供原计划和本期披露路径，要求区分达标、缺证、口径不符和待修正。
+
+可在请求中补充市场、证券代码、财报期间、截止日、关注问题和保存范围。研究前核对系统日期。查看结果时，先读数据时间、来源和缺口，再读结论。历史研究应限定当时可获得的信息。
+
+## 业务功能速查
+
+下表均为 WorkBuddy 对话示例。使用新机器时，先按[安装与恢复说明](../README.md#2-安装与恢复-skills)配置。本项目仅支持 WorkBuddy 编排，单独运行 Python 工具不需要启动整套投研流程。
+
+| 场景 | 输入示例 | 主要用途 |
+|---|---|---|
+| 企业初筛 | `/quality-screen 沪深300` | 按七项指标批量筛选，检查未通过原因 |
+| 买入前检查 | `/investment-checklist 腾讯,茅台` | 逐家公司检查六道关口和否决项 |
+| 标准研究 | `/investment-research 腾讯` | 按七个模块研究生意、财务、竞争和估值 |
+| 多视角研究 | `/investment-team 腾讯` | 四个独立视角并行研究，同步呈现分歧和共同盲点 |
+| 管理层研究 | `/management-deep-dive 王兴 美团` | 调查关键人、治理、历史承诺和资本配置 |
+| 财报精读 | `/earnings-review 腾讯 2025年报` | 追溯公司原始披露，核对财务质量 |
+| 行业研究 | `/industry-analysis AI算力，只做全景` | 梳理产业链与逻辑；需要候选公司时可指定精选模式 |
+| 瓶颈分析 | `/bottleneck-hunter AI基础设施` | 寻找供给约束与关键节点，形成跟踪对象 |
+| 产业与资金 | `/serenity-perspective 宁德时代` | 检查产业链关键性、机构行为、趋势与估值变化 |
+| A 股 IPO | `/a-share-prospectus-analysis 公司名 注册稿` | 结合招股书版本检查需求真实性、风险和同业差异 |
+| A 股取数 | `/ashare-data 600519` | 查询行情、财务、公告及市场信号，记录取数时间 |
+| 财务核验 | `/financial-data 腾讯，核对市值与币种` | 确认来源、单位、期间及跨来源偏差 |
+| 事件跟踪 | `/news-pulse 腾讯` | 梳理异动时间线，判断是否需要重审原假设 |
+| 论文跟踪 | `/thesis-tracker 腾讯 季度检查` | 跟踪假设、红线、估值依据和判断变化 |
+| A 股市场情绪 | `/a-share-market-sentiment 当前市场情绪` | 汇总两融、成交、估值等市场温度指标 |
+| 宏观流动性 | `/macro-liquidity 当前流动性如何` | 分别评估美元和 A 股流动性及风险信号 |
+
+另有一个全量编排入口和一个内部参考。[行业路由](../skills/industry-routing.md)供其他技能选取行业指标和估值方法。详细边界见[技能手册](../SKILLS-GUIDE.md)。
+
+## 单公司全量分析
+
+在 WorkBuddy 输入以下请求。需要评审与草稿时，保留第二行。
+
+```text
+/full-company-analysis-workbuddy 格力电器 000651.SZ
+收口后执行结构审计、语义评审、finalize 和 doctor，并报告 research_draft 状态及文件路径。
+```
+
+1. **启动确认**。确认公司、代码和数据截止日，避免同名或跨市场混淆。
+2. **分项研究**。按[运行契约](../tools/full_analysis_contract.json)处理 13 个单元。包含取数、筛选、公司、管理层、财报、行业全景与精选、供应瓶颈、事件和论文。失败项需要列出原因，不能假定每次都有 13 份成功报告。
+3. **收口确认**。选择先读分项报告、补做失败单元，或确认生成总结。常规交付包括已完成的分项报告、Markdown 总结与 HTML。
+4. **可选评估**。结构审计检查完整性，语义评审检查内容，`finalize` 执行准出，`doctor` 给出运行质量告警。HTML 生成与评审通过是两个不同状态。
+5. **计划草稿**。仅在准出成功且正式论文包含有效的 `research-plan` 附录时，自动在本次运行的 `evidence/` 下创建草稿。回执中 `draft` 表示已生成，`skipped` 表示无可提取项，`error` 表示提取失败。草稿不参与计分。
+
+只运行 `python3 scripts/full_analysis.py start` 会初始化运行，后续仍需 WorkBuddy 派发研究任务。查询已有运行时，在终端从仓库根目录执行，把 RUN_ROOT 换成实际目录。
+
+```bash
+RUN_ROOT='local/Company/证券代码-公司名/运行目录'
+python3 scripts/full_analysis.py status --run-root "$RUN_ROOT"
+python3 scripts/full_analysis.py usage --run-root "$RUN_ROOT"
+python3 scripts/full_analysis.py doctor --run-root "$RUN_ROOT"
+```
+
+用量统计只反映已登记数据，缺失值不能按零计算。比较同一标的多次运行的稳定性可用 `python3 scripts/full_analysis.py benchmark --run-roots "$RUN_A" "$RUN_B"`，其中两个变量分别指向实际运行目录。
+
+## 本地工具和数据核验
+
+下面的命令在**终端**运行，先切换到仓库根目录。取数需要可用的数据源和相应配置。部分来源可能延迟或不可用，应核对返回的时间、币种和单位。
+
+```bash
+date
+python3 tools/ashare_data.py quote 600519
+python3 tools/ashare_data.py --help
+python3 tools/financial_rigor.py calc --expr '120/800*100'
+python3 tools/financial_rigor.py --help
+python3 tools/equity_dcf.py --demo
+```
+
+- `financial_rigor.py` 支持精确计算、市值和估值验算、跨来源比较及三情景估值。上例使用合成数字，结果为 15。
+- `equity_dcf.py` 支持现金流折现、反向估值和情景分析。演示用于了解输入与输出，实际估值需要自己的假设文件。
+- `report_audit.py` 从最终报告提取样本，按原始发布方填写两组核验值，再用同一份原报告和完整清单判决。转载同一报告不能当作独立来源。抽检通过的范围限于被核对的数值。详见[抽检命令](../SKILLS-GUIDE.md#报告抽检与用量统计)。
+
+## 登记、到期管理与看板
+
+先按[复盘指南](research-review.md)准备计划、观察模板和清单。清单由使用者明确列出要比较的文件，路径相对于清单本身。以下命令假定已经将它保存为 `local/reviews/manifest.json`。已有其他批次时，直接使用该批次的路径。
+
+```bash
+M=local/reviews/manifest.json
+DAY=$(date +%F)
+python3 tools/research_summary.py --manifest "$M" --as-of "$DAY" --agenda
+python3 tools/research_summary.py --manifest "$M" --as-of "$DAY"
+python3 tools/research_dashboard.py --manifest "$M" --as-of "$DAY" \
+  --output "local/reviews/dashboard-$DAY.html"
+```
+
+- **登记**。获得授权后另存正式计划，核对单位、范围、阈值、截止时间和证据。运行 `research_review.py --check-plan` 和 `--template`，保存原件和空模板。事前登记必须早于首个到期日。回溯转录与来源未注明的计划分别统计。
+- **到期**。`revise` 表示待修正，`verify` 表示缺证或口径不一致，`collect` 表示观察期已结束但结果尚未录全，`wait` 表示未到期。日期按观察期末计算，可能早于公告日期。命令按需运行，不会自动定时提醒或抓取财报。
+- **核验**。把实际值、首次获知日期、实际口径和两个独立发布方写入观察文件。使用原始计划核验。保留缺口，避免用事后结果重写门槛。
+- **看板**。浏览器直接打开生成的 HTML，可搜索公司、筛出区间外项目、展开人工归因。按来源及指标分别查看假设达标率、预测误差、估值覆盖率、风险预警命中率、召回率、修正用时和相对基准表现。横线代表无有效样本。页面是生成时的快照。
+- **归因**。可先加 `--json` 将结果输出到新的 JSON 文件。研究者填写归因依据、置信度和改进措施，再加 `--findings 路径` 生成带归因的看板。工具不自动判定因果。输出文件只新建，重复运行请换文件名。
+
+## 成果在哪里
+
+| 目录 | 内容 |
+|---|---|
+| `local/reports/` | 独立公司研究、主题和行业报告 |
+| `local/Company/<代码>-<公司>/<运行目录>/` | 全量分析、总结、证据与运行记录 |
+| `local/IPO/` | A 股招股书分析 |
+| `local/reviews/` | 复盘计划、观察证据、清单、归因和看板 |
+
+本仓库公开。以上目录不会随 Git 克隆或推送，请另行备份。公开文档不要放入持仓、账户、凭据或私人报告。分享看板前也需检查其中的研究内容。
+
+## 环境检查
+
+在仓库根目录运行 `bash scripts/check.sh` 检查测试、技能规则、仓库内编排镜像、报告索引及全量契约。已安装仓库外同步器的机器可用 `python3 ~/.workbuddy/berkshire-skill-sync/sync.py --check` 核对用户级技能副本。检查通过不代表外部数据实时可用。

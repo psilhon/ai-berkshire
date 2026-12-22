@@ -200,6 +200,10 @@ class FullAnalysisE2ETests(unittest.TestCase):
             attempt_dir.mkdir(parents=True, exist_ok=True)
             artifact = attempt_dir / "report.md"
             body = build_compliant_report(REGISTRY, skill_id)
+            if skill_id == "thesis-tracker":
+                skill_text = (REPO / "skills/thesis-tracker.md").read_text(encoding="utf-8")
+                example = skill_text.split("```research-plan\n", 1)[1].split("```", 1)[0]
+                body += "\n```research-plan\n" + example + "```\n"
             artifact.write_text(body, encoding="utf-8")
             roles = (by_id[skill_id].get("roles") or {})
             if roles.get("mode") == "independent_then_integrator":
@@ -303,6 +307,12 @@ class FullAnalysisE2ETests(unittest.TestCase):
         self.assertEqual(finalized.returncode, 0, finalized.stdout + finalized.stderr)
         final_manifest = json.loads((self.run_root / "evidence/00-analysis-manifest.json").read_text())
         self.assertEqual(final_manifest["run"]["status"], "APPROVED")
+        receipt = json.loads(finalized.stdout.strip().splitlines()[-1])["research_draft"]
+        self.assertEqual(receipt["status"], "draft", receipt)
+        draft = json.loads((self.run_root / receipt["path"]).read_bytes())
+        self.assertEqual(draft["company"], "000651.SZ")
+        self.assertEqual(draft["items"][0]["availability"], "watch_only")
+        self.assertEqual(draft["schema"], "research-draft/v1")
         html_path = (
             self.run_root / final_manifest["delivery"]["summary"]["path"]
         ).with_suffix(".html")

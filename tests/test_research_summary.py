@@ -86,6 +86,32 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(panel["overall"]["metrics"]["assumption_hit_pct"], {"n": 0, "mean": None})
         self.assertIsNone(panel["matched"])
 
+    def test_agenda_priorities_and_cutoff(self):
+        self.add("a", [
+            (target("future", 3), {}),
+            (target("due"), dict(observed_on="2025-07-01")),
+            (target("basis"), dict(basis={})),
+            (target("single"), dict(sources=["甲"])),
+            (target("revise"), dict(requires_revision=True, revised_on="2025-07-01")),
+            (target("closed"), dict(actual="25")),
+            (target("watch", availability="watch_only"), {}),
+            (target("unavailable"), dict(actual=None, unavailable_reason="停报")),
+        ], mode="prospective", registered_on="2025-04-01")
+        self.write(self.manifest.name, self.entries)
+        tool = Path(__file__).resolve().parents[1] / "tools/research_summary.py"
+        args = [sys.executable, tool, "--manifest", self.manifest, "--agenda", "--as-of", "2025-06-30"]
+        result = json.loads(subprocess.check_output(args))
+        self.assertEqual(result["counts"], dict(revise=1, verify=2, collect=1, wait=1))
+        tasks = result["tasks"]
+        self.assertEqual([t["id"] for t in tasks], ["revise", "basis", "single", "due", "future"])
+        self.assertIn("period", tasks[1]["differences"])
+        self.assertEqual(tasks[3]["days_to_due"], 0)
+        self.assertEqual(tasks[4]["days_to_due"], 92)
+        self.assertTrue(all(t["mode"] == "prospective" for t in tasks))
+        later = summarize(self.manifest, date(2025, 7, 1), agenda=True)
+        self.assertEqual(later["counts"], dict(revise=0, verify=2, collect=0, wait=1))
+        self.assertEqual(later["tasks"][0]["days_to_due"], -1)
+
     def test_no_shared_companies(self):
         self.add("a", [(target(), {})])
         self.add("b", [(target(quarter=3), {})])
