@@ -378,7 +378,7 @@ def _render_table(rows: list[list[str]]) -> str:
     return "".join(parts)
 
 
-def _render_blocks(lines: list[str]) -> str:
+def _render_blocks(lines: list[str], *, inline_svg: bool = True) -> str:
     """把一段 markdown 正文渲染为带样式的 HTML 块（含滚动显现）。"""
     out: list[str] = []
     list_tag: str | None = None
@@ -433,7 +433,7 @@ def _render_blocks(lines: list[str]) -> str:
                 in_svg = False
             else:
                 flush_all()
-                if fence == "svg":
+                if inline_svg and fence == "svg":
                     out.append('<div class="fig reveal">')
                     in_svg = True
                 else:
@@ -572,12 +572,18 @@ def _parse_sections(markdown: str) -> tuple[str, list[tuple[str, list[str]]]]:
 
 
 def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
-                       skill_count: int, status: str) -> str:
+                       skill_count: int, status: str, standalone: bool = False) -> str:
     """把总结 markdown 渲染为自包含 HTML 页面。
 
     参数均来自 manifest（company/code/as_of/status/skill_count），确保与正式记录一致。
     """
+    if standalone and not markdown.lstrip().startswith("# "):
+        markdown = f"# {company} 研究报告\n\n{markdown}"
     title_text, sections = _parse_sections(markdown)
+    kind = "公司研究" if standalone else "全量公司分析 · 总结报告"
+    subtitle = "研究报告" if standalone else "深度总结"
+    chip = "独立报告" if standalone else f"{skill_count} 份正式产物"
+    detail = "独立研究" if standalone else "多业务单元熔炼"
     overview_text = ""
     for heading, body in sections:
         if "核心结论" in heading:
@@ -586,14 +592,14 @@ def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
     if not overview_text and sections:
         overview_text = "\n".join(sections[0][1])
 
-    stamp_main, stamp_sub = _extract_stamp(overview_text, f"{company} 深度总结")
+    stamp_main, stamp_sub = _extract_stamp(overview_text, f"{company} {subtitle}")
 
     # 导航与章节
     nav_parts: list[str] = []
     sec_parts: list[str] = []
     for idx, (heading, body) in enumerate(sections, start=1):
         sec_id = _SECTION_IDS.get(heading, f"sec-{idx:02d}")
-        kicker = _KICKERS[idx - 1] if idx <= len(_KICKERS) else "SECTION"
+        kicker = _KICKERS[idx - 1] if not standalone and idx <= len(_KICKERS) else "SECTION"
         # 去掉章节体内的首尾 --- 分隔线
         lines = list(body)
         while lines and lines[0].strip() in ("", "---"):
@@ -609,7 +615,7 @@ def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
             f'    <div class="sec-kicker">{kicker}</div>\n'
             f'    <h2 class="sec-title">{_inline(heading)}</h2>\n'
             f'  </div>\n'
-            f'  {_render_blocks(lines)}\n'
+            f'  {_render_blocks(lines, inline_svg=not standalone)}\n'
             f'</section>'
         )
 
@@ -633,18 +639,18 @@ def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
 <body>
 <header class="masthead">
   <div class="wrap">
-    <div class="mh-eyebrow"><span>全量公司分析 · 总结报告</span><span class="dot"></span><span class="tick">{safe_code}</span><span class="dot"></span><span class="tick">{safe_status}</span></div>
+    <div class="mh-eyebrow"><span>{kind}</span><span class="dot"></span><span class="tick">{safe_code}</span><span class="dot"></span><span class="tick">{safe_status}</span></div>
     <div class="mh-title-row">
       <h1 class="mh-title">看懂<em>{safe_company}</em></h1>
-      <div class="mh-en"><b>{safe_code}</b>{safe_company} · 深度总结</div>
+      <div class="mh-en"><b>{safe_code}</b>{safe_company} · {subtitle}</div>
     </div>
     <div class="mh-verdict">
       <div class="stamp">{_esc(stamp_main)}<small>{_esc(stamp_sub)}</small></div>
     </div>
     <div class="mh-meta">
       <span class="asof">数据截止 {safe_asof}</span>
-      <span class="chip">{skill_count} 份正式产物</span>
-      <span class="chip">多业务单元熔炼</span>
+      <span class="chip">{chip}</span>
+      <span class="chip">{detail}</span>
       <span class="chip">仅供学习研究 · 不构成投资建议</span>
     </div>
   </div>
@@ -660,7 +666,7 @@ def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
 </main>
 <footer>
   <div class="wrap">
-    <p><b>{safe_company}（{safe_code}）全量分析总结报告</b> · 数据截止 {safe_asof} · 状态 {safe_status}</p>
+    <p><b>{safe_company}（{safe_code}）{kind}</b> · 数据截止 {safe_asof} · 状态 {safe_status}</p>
     <p>本报告由 full-analysis 流水线自动生成，HTML 为已冻结 markdown 总结的派生展示件，仅供学习研究，不构成任何投资建议。</p>
   </div>
 </footer>
@@ -672,3 +678,37 @@ def build_summary_page(markdown: str, *, company: str, code: str, as_of: str,
 </html>
 """
     return html
+
+
+def main(argv=None) -> int:
+    """为已保存的独立公司报告创建同名页面，保留源文件和既有页面。"""
+    import argparse
+    from datetime import date
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="把独立公司报告渲染为本地 HTML")
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--company", required=True)
+    parser.add_argument("--code", required=True)
+    parser.add_argument("--as-of", type=date.fromisoformat, required=True)
+    args = parser.parse_args(argv)
+    if args.report.suffix.lower() != ".md":
+        parser.error("报告必须是 Markdown 文件")
+    try:
+        source = args.report.read_text(encoding="utf-8").strip()
+        if not source:
+            parser.error("报告为空")
+        page = build_summary_page(source, company=args.company, code=args.code,
+                                  as_of=args.as_of.isoformat(), status="未评估",
+                                  skill_count=1, standalone=True)
+        output = args.report.with_suffix(".html")
+        with output.open("x", encoding="utf-8") as handle:
+            handle.write(page)
+        print(output)
+    except (OSError, UnicodeError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -6,7 +6,7 @@ validation tools. WorkBuddy is the only supported runtime (ADR-0004,
 
 ## Project Layout
 
-- `skills/*.md`: canonical workflow source files (18: 16 business skills,
+- `skills/*.md`: canonical workflow source files (16 business skills, 5 user entries,
   1 orchestration skill, 1 routing reference).
 - `workbuddy-skills/`: WorkBuddy production adapter. It is a byte-for-byte
   copy of `skills/full-company-analysis-workbuddy.md`; never edit it by hand.
