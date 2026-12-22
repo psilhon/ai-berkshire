@@ -32,6 +32,7 @@ try:
     from tools.ashare_plugin.tushare import TushareClient
     from tools.ashare_plugin.tushare_verification import (
         API_FIELDS,
+        _latest_period_row,
         apply_market_precedence,
         safe_verify_command,
     )
@@ -45,6 +46,7 @@ except ModuleNotFoundError:  # direct execution: tools/ is the script directory
     from ashare_plugin.tushare import TushareClient
     from ashare_plugin.tushare_verification import (
         API_FIELDS,
+        _latest_period_row,
         apply_market_precedence,
         safe_verify_command,
     )
@@ -236,7 +238,7 @@ def _parse_qq_quote(raw: str) -> dict:
         # 注意：腾讯 ~ 分隔协议第 47/48 位是当日涨停价/跌停价，不是 52 周极值（issue #70）
         "limit_up": fields[47] if len(fields) > 47 else "-",
         "limit_down": fields[48] if len(fields) > 48 else "-",
-        "total_shares": fields[38] if len(fields) > 38 else "-",  # will recalculate
+        "total_shares": None,  # 腾讯字段 38 为换手率，股本仅接受同日股本数据
     }
 
 
@@ -353,11 +355,16 @@ def _print_verification(verification):
 def _apply_market_effective_values(data, verification):
     """Apply already-audited Tushare market precedence to display data."""
     resolved = dict(data)
+    daily = verification.get("same_day", {})
+    shares = daily.get("total_share")
+    if shares is not None:
+        resolved["total_shares"] = str(Decimal(str(shares)) * 10000)
+    resolved["pe_static"] = daily.get("pe")
+    resolved["pe_ttm"] = daily.get("pe_ttm")
     data_keys = {
         "close": "price",
         "market_cap": "market_cap",
         "float_cap": "float_cap",
-        "pe": "pe",
         "pb": "pb",
         "turnover_rate": "turnover_rate",
     }
@@ -483,7 +490,8 @@ def cmd_quote(code: str):
     print(f"  成交额:     {d['turnover_amt']}万")
     print(f"  总市值:     {d['market_cap']}亿")
     print(f"  流通市值:   {d['float_cap']}亿")
-    print(f"  PE(动):     {d['pe']}")
+    print(f"  腾讯 PE:    {d['pe']}")
+    print(f"  同日 PE（静态 / TTM）: {d['pe_static']} / {d['pe_ttm']}（Tushare，None 表示缺失）")
     print(f"  PB:         {d['pb']}")
     print(f"  换手率:     {d['turnover_rate']}%")
     high_52w, low_52w = _fetch_52w(code)
@@ -510,8 +518,8 @@ def cmd_valuation(code: str):
     verification = apply_market_precedence(
         "valuation", _safe_verification("valuation", code, d)
     )
+    original = d
     d = _apply_market_effective_values(d, verification)
-
     price = d["price"]
     market_cap_yi = d["market_cap"]
 
@@ -521,7 +529,8 @@ def cmd_valuation(code: str):
     print(f"  当前价:     {price}")
     print(f"  总市值:     {market_cap_yi}亿")
     print(f"  流通市值:   {d['float_cap']}亿")
-    print(f"  PE(动):     {d['pe']}")
+    print(f"  腾讯 PE:    {d['pe']}")
+    print(f"  同日 PE（静态 / TTM）: {d['pe_static']} / {d['pe_ttm']}（Tushare，None 表示缺失）")
     print(f"  PB:         {d['pb']}")
     dv_yield = _tushare_dividend_yield(verification)
     if dv_yield is not None:
@@ -532,20 +541,22 @@ def cmd_valuation(code: str):
     high_52w, low_52w = _fetch_52w(code)
     print(f"  52周最高:   {high_52w}")
     print(f"  52周最低:   {low_52w}")
-    _print_price_cross_check(price, code)
+    _print_price_cross_check(d["price"], code)
 
-    # 市值验算
+    # 用原始腾讯股价、市值核对独立股本，不能用覆盖后的市值反推股本。
     try:
-        p = Decimal(price)
-        cap = Decimal(market_cap_yi) * Decimal("1e8")
-        shares = cap / p
-        print(f"\n  推算总股本: {_fmt_yi(float(shares))}股")
-        calc_cap = p * shares
-        reported_cap = Decimal(market_cap_yi) * Decimal("1e8")
-        diff = abs(calc_cap - reported_cap) / reported_cap * 100
-        print(f"  市值验算:   ✅ 一致（推算法，偏差 {float(diff):.1f}%）")
-    except Exception:
-        pass
+        if __package__:
+            from .financial_rigor import _mc_inputs
+        else:
+            from financial_rigor import _mc_inputs
+        _, _, _, calculated, diff = _mc_inputs(
+            original["price"], d["total_shares"], Decimal(str(original["market_cap"])) * 10**8)
+        print(f"  同日总股本: {d['total_shares']} 股（Tushare）")
+        state = "一致" if diff <= 1 else "待核"
+        print(f"  市值验算:   {state}，腾讯原价 × 股本 = {calculated / 10**8:.4f} 亿元，与腾讯市值偏差 {diff:.4f}%")
+        d["cap_deviation_pct"] = str(diff)
+    except (ArithmeticError, ValueError, TypeError):
+        print("  市值验算:   缺少同日股本、有效股价或原始市值")
     _print_precedence(verification)
     _print_verification(verification)
     return CommandOutcome(True, data=d)
@@ -830,61 +841,53 @@ def _format_fin_stmt(rows, title, code):
         print()
 
 
-def cmd_income_stmt(code: str, years: int = 5, json_output: bool = False):
-    """利润表原始数据 — Tushare income"""
+def _annual_statement(api, title, code, years, json_output):
+    """按年报期查询。end_date 是范围上限，不能作为精确报告期。"""
     client = _get_tushare_client()
     if not client:
         return CommandOutcome(False)
     ts_code = normalize_code(code).secu_code
-    end_years = [str(datetime.now().year - i) + "1231" for i in range(years)]
-    all_rows = []
-    for ey in end_years:
-        r = client.query("income", params={"ts_code": ts_code, "end_date": ey}, fields=[])
-        if r.get("ok"):
-            all_rows.extend(r["data"])
+    today = datetime.now()
+    rows, gaps = [], []
+    # 最新财年可能尚未披露。只允许在窗口起点回退一年，不能跨内部缺口补足。
+    for offset in range(1, years + 2):
+        period = f"{today.year-offset}1231"
+        result = client.query(api, params={"ts_code": ts_code, "period": period}, fields=[])
+        records = (result.get("data") or []) if result.get("ok") else []
+        eligible = [r for r in records if r.get("ts_code") == ts_code
+                    and str(r.get("report_type")) == "1"
+                    and "00000000" < str(r.get("f_ann_date") or r.get("ann_date") or "") <= today.strftime("%Y%m%d")]
+        row = _latest_period_row(eligible, period)
+        if row:
+            rows.append(row)
+        else:
+            gaps.append(period)
+        if offset >= years and (not gaps or gaps[0] != f"{today.year-1}1231"):
+            break
+    warnings = ["缺合并年报或接口不可用：" + "、".join(gaps)] if gaps else []
+    for warning in warnings:
+        print(warning, file=sys.stderr)
     if json_output:
-        print(json.dumps(all_rows, ensure_ascii=False, indent=2))
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
-        _format_fin_stmt(all_rows, "利润表", code)
-    return CommandOutcome(True)
+        _format_fin_stmt(rows, title, code)
+    return CommandOutcome(bool(rows), data={"rows": rows, "missing": gaps}, warnings=warnings)
+
+
+def cmd_income_stmt(code: str, years: int = 5, json_output: bool = False):
+    return _annual_statement("income", "利润表", code, years, json_output)
 
 
 def cmd_balance_sheet(code: str, years: int = 5, json_output: bool = False):
-    """资产负债表 — Tushare balancesheet"""
-    client = _get_tushare_client()
-    if not client:
-        return CommandOutcome(False)
-    ts_code = normalize_code(code).secu_code
-    end_years = [str(datetime.now().year - i) + "1231" for i in range(years)]
-    all_rows = []
-    for ey in end_years:
-        r = client.query("balancesheet", params={"ts_code": ts_code, "end_date": ey}, fields=[])
-        if r.get("ok"):
-            all_rows.extend(r["data"])
-    if json_output:
-        print(json.dumps(all_rows, ensure_ascii=False, indent=2))
-    else:
-        _format_fin_stmt(all_rows, "资产负债表", code)
-    return CommandOutcome(True)
+    return _annual_statement("balancesheet", "资产负债表", code, years, json_output)
 
 
 def cmd_cash_flow(code: str, years: int = 5, json_output: bool = False):
-    """现金流量表 — Tushare cashflow"""
-    client = _get_tushare_client()
-    if not client:
-        return CommandOutcome(False)
-    ts_code = normalize_code(code).secu_code
-    end_years = [str(datetime.now().year - i) + "1231" for i in range(years)]
-    all_rows = []
-    for ey in end_years:
-        r = client.query("cashflow", params={"ts_code": ts_code, "end_date": ey}, fields=[])
-        if r.get("ok"):
-            all_rows.extend(r["data"])
-    if json_output:
-        print(json.dumps(all_rows, ensure_ascii=False, indent=2))
-    else:
-        _format_fin_stmt(all_rows, "现金流量表", code)
-    return CommandOutcome(True)
+    return _annual_statement("cashflow", "现金流量表", code, years, json_output)
+
+
+def _flow_yi(value, divisor):
+    return "缺失" if value in (None, "") else f"{Decimal(str(value)) / divisor:.4f}亿元"
 
 
 def cmd_money_flow(code: str, trade_date: str = None):
@@ -903,15 +906,17 @@ def cmd_money_flow(code: str, trade_date: str = None):
     print(f"资金流向: {code} ({trade_date})")
     print(f"数据来源: Tushare moneyflow")
     print(f"{'='*60}\n")
-    for d in r["data"]:
-        print(f"  小单买入: {_fmt_yi(d.get('buy_sm_amount'))}  小单卖出: {_fmt_yi(d.get('sell_sm_amount'))}")
-        print(f"  中单买入: {_fmt_yi(d.get('buy_md_amount'))}  中单卖出: {_fmt_yi(d.get('sell_md_amount'))}")
-        print(f"  大单买入: {_fmt_yi(d.get('buy_lg_amount'))}  大单卖出: {_fmt_yi(d.get('sell_lg_amount'))}")
-        print(f"  超大单买入: {_fmt_yi(d.get('buy_elg_amount'))}  超大单卖出: {_fmt_yi(d.get('sell_elg_amount'))}")
-        net_mf = float(d.get('net_mf_amount', 0) or 0)
-        direction = "主力净流入" if net_mf > 0 else "主力净流出"
-        print(f"  {direction}: {_fmt_yi(abs(net_mf))}")
-    return CommandOutcome(True)
+    rows = [row for row in r["data"] if row.get("trade_date") == trade_date and row.get("ts_code") == ts_code]
+    if len(rows) != 1:
+        print("个股资金记录缺失、重复或错期")
+        return CommandOutcome(False)
+    row = rows[0]
+    for key, label in (("sm", "小单"), ("md", "中单"), ("lg", "大单"), ("elg", "超大单")):
+        buy = _flow_yi(row.get(f"buy_{key}_amount"), 10000)
+        sell = _flow_yi(row.get(f"sell_{key}_amount"), 10000)
+        print(f"  {label}买入: {buy}  {label}卖出: {sell}")
+    print(f"  净流入额: {_flow_yi(row.get('net_mf_amount'), 10000)}（订单规模不能识别投资者身份）")
+    return CommandOutcome(True, data={"row": row, "unit": "万元"})
 
 
 def cmd_factors(code: str, trade_date: str = None):
@@ -1700,41 +1705,42 @@ def cmd_hsgt_top10(trade_date: str = None):
     print(f"沪深港通十大成交股: {trade_date}")
     print(f"数据来源: Tushare hsgt_top10，共 {len(r['data'])} 条")
     print(f"{'='*60}\n")
-    for d in r["data"][:20]:
-        amt = float(d.get("amount", 0) or 0)
-        print(f"  {d.get('name','?'):10s}  净买={amt/1e4:.2f}亿  通道={d.get('channel','')}")
-    return CommandOutcome(True)
+    rows = [d for d in r["data"] if d.get("trade_date") == trade_date and d.get("amount") is not None]
+    for d in rows:
+        channel = {1: "沪股通", 3: "深股通"}.get(int(d.get("market_type") or 0), "未标明")
+        print(f"  {d.get('name') or d.get('ts_code')}  成交总额={_flow_yi(d['amount'], 10**8)}  通道={channel}")
+    print("成交活跃度不表示净买卖方向")
+    return CommandOutcome(bool(rows), data={"rows": rows, "unit": "元"})
 
 
 def cmd_sector_flow(source: str = "ths", trade_date: str = None):
-    """板块资金流向 — Tushare moneyflow_ths/moneyflow_dc"""
+    """行业板块资金流向。THS 为亿元，DC 为元且混有地域和概念。"""
     client = _get_tushare_client()
     if not client:
         return CommandOutcome(False)
-    if not trade_date:
-        trade_date = datetime.now().strftime("%Y%m%d")
-    api = f"moneyflow_{source}"
-    r = client.query(api, params={"trade_date": trade_date}, fields=[])
-    if not r.get("ok"):
-        print(f"❌ {api} 查询失败: {r.get('message', '未知')}")
+    trade_date = trade_date or datetime.now().strftime("%Y%m%d")
+    api = f"moneyflow_ind_{source}"
+    result = client.query(api, params={"trade_date": trade_date}, fields=[])
+    sectors = []
+    for row in result.get("data") or []:
+        if source == "dc" and row.get("content_type") != "行业":
+            continue
+        name = row.get("industry" if source == "ths" else "name")
+        if not name or row.get("trade_date") != trade_date or row.get("net_amount") in (None, ""):
+            continue
+        amount = Decimal(str(row["net_amount"])) / (1 if source == "ths" else 10**8)
+        sectors.append((name, amount))
+    if not result.get("ok") or not sectors:
+        print(f"{api} 无有效行业数据")
         return CommandOutcome(False)
-    print(f"{'='*60}")
-    print(f"板块资金流向({source.upper()}): {trade_date}")
-    print(f"数据来源: Tushare {api}，共 {len(r['data'])} 个板块")
-    print(f"{'='*60}\n")
-    # Sort by net inflow
-    sorted_data = sorted(r["data"], key=lambda x: float(x.get("net_amount", 0) or 0), reverse=True)
-    print("  --- 净流入前 15 ---")
-    for d in sorted_data[:15]:
-        net = float(d.get("net_amount", 0) or 0)
-        name = d.get("name", "?")
-        print(f"  {name:20s}  净流入={net/1e4:+.2f}亿")
-    print("\n  --- 净流出前 15 ---")
-    for d in sorted_data[-15:]:
-        net = float(d.get("net_amount", 0) or 0)
-        name = d.get("name", "?")
-        print(f"  {name:20s}  净流入={net/1e4:+.2f}亿")
-    return CommandOutcome(True)
+    sectors.sort(key=lambda item: item[1], reverse=True)
+    print(f"行业资金流向 {trade_date} · Tushare {api} · {len(sectors)} 个行业")
+    for label, group in (("净流入", [r for r in sectors if r[1] > 0]),
+                         ("净流出", [r for r in reversed(sectors) if r[1] < 0])):
+        print(f"  --- {label}前 15 ---")
+        for name, net in group[:15]:
+            print(f"  {name:20s}  净流入={net:+.4f}亿元")
+    return CommandOutcome(True, data={"industry_net_yi": [(n, str(v)) for n, v in sectors]})
 
 
 def cmd_margin(code: str = None, trade_date: str = None):
@@ -2727,8 +2733,13 @@ def cmd_managers(code: str):
 
     rows = result["data"]
 
+    today = datetime.now().strftime("%Y%m%d")
+
     def _serving(m):
-        return str(m.get("end_date") or "").strip() in ("", "None", "0")
+        begin = str(m.get("begin_date") or "").strip()
+        end = str(m.get("end_date") or "").strip()
+        return (str(m.get("ann_date") or "") <= today and begin <= today
+                and (end in ("", "None", "0") or end.isdigit() and end >= today))
 
     current = [m for m in rows if _serving(m)]
 
@@ -2754,9 +2765,9 @@ def cmd_managers(code: str):
     print("=" * 60)
 
     if not order:
-        print("\n  无在任管理层数据。")
+        print("\n  未找到满足任期条件的记录，需查最新公告。")
     else:
-        print(f"\n  在任 {len(order)} 人（去重后；全历史 {len(rows)} 条职务记录）：\n")
+        print(f"\n  按披露任期筛得 {len(order)} 人（按姓名合并，需复核提前离任；全历史 {len(rows)} 条职务记录）：\n")
         for name in order[:30]:
             m = people[name]["row"]
             titles = " / ".join(people[name]["titles"]) or "-"
@@ -2785,7 +2796,7 @@ def cmd_managers(code: str):
 def cmd_mainbz(code: str):
     """主营业务构成（分产品 + 分地区）——Tushare fina_mainbz。
 
-    分部收入独立第二源；研究层可与东财 F10 主营构成交叉核对达成分部双源，
+    分部收入核对渠道，需另行核实原始出处，
     补 investment-research/quality-screen 分部单源缺口。
     """
     client = _get_tushare_client()
@@ -2813,7 +2824,7 @@ def cmd_mainbz(code: str):
 
     print("=" * 60)
     print(f"主营业务构成: {code} ({ts_code})")
-    print(f"数据来源: Tushare fina_mainbz（分部独立第二源），最新期: {latest[:10]}")
+    print(f"数据来源: Tushare fina_mainbz（核对原始披露），最新期: {latest[:10]}")
     print("=" * 60)
 
     def _table(title, rows):
@@ -2821,23 +2832,36 @@ def cmd_mainbz(code: str):
         if not rows:
             return
         rows.sort(key=lambda r: _num(r.get("bz_sales")) or 0, reverse=True)
-        total = sum((_num(r.get("bz_sales")) or 0) for r in rows)
         print(f"\n  【{title}】")
+        subtotal_labels = {"产品", "地区", "区域", "分产品", "分地区", "合计", "总计"}
+        subtotals = [r for r in rows if r.get("bz_item") in subtotal_labels]
+        details = [r for r in rows if r.get("bz_item") not in subtotal_labels]
+        currencies = {r.get("curr_type") for r in rows}
+        total = None
+        if (len(currencies) == 1 and next(iter(currencies)) and len(subtotals) == 1
+                and all(r.get("bz_sales") not in (None, "") for r in rows)
+                and len({r.get("bz_item") for r in details}) == len(details)):
+            stated = Decimal(str(subtotals[0]["bz_sales"]))
+            if stated > 0 and abs(sum(Decimal(str(r["bz_sales"])) for r in details) - stated) <= Decimal("0.01"):
+                total = stated
+                rows = details
+                print(f"  已核对合计 {stated} {subtotals[0]['curr_type']}，仅列明细")
+        if total is None:
+            print("  合计或币种未对齐，保留原行，不计算占比")
         print(f"  {'项目':<24s} {'收入':>12s} {'占比':>7s} {'利润':>12s}")
         print(f"  {'-'*24} {'-'*12} {'-'*7} {'-'*12}")
         for r in rows[:15]:
             item = str(r.get("bz_item", "-"))[:22]
-            sales = _num(r.get("bz_sales"))
-            pct = (sales / total * 100) if (sales is not None and total) else None
+            pct = Decimal(str(r["bz_sales"])) / total * 100 if total else None
             pct_s = f"{pct:.1f}%" if pct is not None else "-"
             print(
                 f"  {item:<24s} {_fmt_yi(r.get('bz_sales')):>12s} "
-                f"{pct_s:>7s} {_fmt_yi(r.get('bz_profit')):>12s}"
+                f"{pct_s:>7s} {_fmt_yi(r.get('bz_profit')):>12s} {r.get('curr_type') or '币种未知'}"
             )
 
     _table("分产品", prod)
     _table("分地区", region)
-    print("\n  注：Tushare 分部为独立第二源，可与东财 F10 主营构成交叉核对达成分部双源。")
+    print("\n  注：同一公告的不同转载只计一个来源。")
     verification = _safe_verification("mainbz", code, all_rows)
     _print_verification(verification)
     return CommandOutcome(True)
@@ -3326,7 +3350,7 @@ def cmd_peers(code: str, level: str = "l3"):
 def cmd_north_hold(code: str):
     """北向持股趋势——Tushare hk_hold（沪深股通）。
 
-    北向持股占比 = 外资/机构情绪；占比上升=外资增持（多为偏多信号）。
+    持股占比受股本和持股数量共同影响，不能还原期间交易。
     """
     client = _get_tushare_client()
     if not client:
@@ -3369,7 +3393,7 @@ def cmd_north_hold(code: str):
         latest = _num(rows[0].get("ratio"))
         oldest = _num(rows[-1].get("ratio")) if len(rows) > 1 else None
         if latest is not None and oldest is not None:
-            trend = "增持" if latest > oldest else "减持"
+            trend = "占比上升" if latest > oldest else "占比下降" if latest < oldest else "占比持平"
             print(f"\n  区间北向{trend}：占比 {oldest:.2f}% → {latest:.2f}%（{latest - oldest:+.2f}pct）")
 
     verification = _safe_verification("north-hold", code, rows)
@@ -3824,7 +3848,7 @@ def build_parser():
     add("balance-sheet", cmd_balance_sheet, "资产负债表（Tushare balancesheet）", code, years_5, json_output)
     add("cash-flow", cmd_cash_flow, "现金流量表（Tushare cashflow）", code, years_5, json_output)
     add("ratios", cmd_ratios, "财务比率全景 ROE/ROA/ROIC/流动比等（Tushare fina_indicator）", code)
-    add("mainbz", cmd_mainbz, "主营业务构成 分产品/分地区（Tushare fina_mainbz — 分部独立第二源）", code)
+    add("mainbz", cmd_mainbz, "主营业务构成 分产品/分地区（Tushare fina_mainbz — 分部核对渠道）", code)
     add("audit", cmd_audit, "财务审计意见 是否标准无保留（Tushare fina_audit）", code)
     add("express", cmd_express, "业绩快报 财报前早期业绩信号（Tushare express）", code)
     add("dividend", cmd_dividend_history, "分红历史（Tushare dividend）", code)
@@ -3877,8 +3901,8 @@ def build_parser():
         field('--date', default=None, help='交易日期 YYYY-MM-DD'))
     add("index-val", cmd_index_val, "大盘估值分位 PE/PB历史分位（Tushare index_dailybasic）",
         field('index', nargs='?', default='hs300', help='指数别名 hs300/zz500/sse/cyb… 或指数代码，默认 hs300'))
-    add("money-flow", cmd_money_flow, "个股资金流向 主力/散户（Tushare moneyflow）", code, latest_date)
-    add("sector-flow", cmd_sector_flow, "板块资金流向（Tushare moneyflow_ths/moneyflow_dc）",
+    add("money-flow", cmd_money_flow, "个股资金流向 按订单规模（Tushare moneyflow）", code, latest_date)
+    add("sector-flow", cmd_sector_flow, "板块资金流向（Tushare moneyflow_ind_ths/moneyflow_ind_dc）",
         field('--source', default='ths', choices=['ths', 'dc'], help='数据源 ths/dc，默认 ths'),
         trade_date)
     add("north-hold", cmd_north_hold, "北向持股趋势 外资情绪（Tushare hk_hold）", code)

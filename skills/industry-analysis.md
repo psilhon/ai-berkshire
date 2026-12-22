@@ -160,7 +160,7 @@ review-cadence: per-release
 ### 4.2 保留规则（淘汰必留痕）
 - 5 条全部及格 → 直接保留
 - 4 条及格 + 1 条接近 → 保留但标黄
-- 不足 4 条 → 淘汰，注明理由
+- 及格数加未知数仍不足 4 条 → 淘汰，注明理由；其他含未知项者待补证，4 条及格加 1 条明确失败者复核
 
 **目标**：保留 ≤ 10 家。保留过多（> 12）→ 护城河标准提到 ★★★★ 再筛一次。
 
@@ -432,3 +432,5 @@ python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT"
 | report_audit.py | `tools/report_audit.py` | 报告质量门（审计/证据充分性/打回重审） | ✅ |
 
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
+
+**实证检查**　五项分别记录 PASS、NEAR、FAIL 或 UNKNOWN，按 docs/screen-evidence.md 检查。金融业单列，护城河门槛另审；行业估值缺参照时保留 UNKNOWN。

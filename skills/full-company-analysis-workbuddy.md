@@ -16,3 +16,5 @@ review-cadence: per-release
 
 - 执行公共流程的 `start` 时追加 `--platform workbuddy`，后续使用返回的运行目录。
 - 将 `next-work` 任务交给 WorkBuddy 原生 Agent。保留角色独立性，按公共流程执行 `submit-result` 或声明失败。禁止用脚本代派。
+
+**实证检查**　用户要求独立新跑时，向各任务传入同一新建的证据目录与截止日，逐项核查本轮产物。适配器同步校验仅证明文件一致，平台任务完成状态须另验。

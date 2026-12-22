@@ -289,3 +289,5 @@ python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT"
 | WebSearch 权限 | 运行时配置（settings.local.json） | Agent 自主搜索能力 | ⚠️ 需运行时白名单 |
 
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
+
+**实证检查**　每个角色引用可追溯的原始证据并给出可能推翻判断的观察。汇总时按上游来源去重，同一公告的多份转述只算一条；缺席角色保留空缺。

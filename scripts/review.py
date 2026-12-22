@@ -103,9 +103,18 @@ def track(base, company, cutoff, changes=None):
         raise ValueError("变化日期应在基线日与截止日之间")
     facts = {f["fact_id"]: f for f in manifest.get("facts", [])}
     lines = [f'# {code} 研究变化', f'数据截止日：{patch["as_of"]}', f'原研究：{day} · {baseline["run_id"]}']
-    if not patch["items"]:
+    if not isinstance(patch["items"], list) or not patch["items"]:
         raise ValueError("变化清单不能为空")
+    seen = set()
     for entry in patch["items"]:
+        if not isinstance(entry, dict) or ("fact_id" in entry) == ("excerpt" in entry):
+            raise ValueError("变化项须且只能引用一个事实或原文")
+        if entry.get("published_on") and rr.day(entry["published_on"]) > rr.day(patch["as_of"]):
+            raise ValueError("来源发布日晚于变化截止日")
+        key = (entry.get("fact_id"), entry.get("excerpt"), entry.get("period"))
+        if key in seen:
+            raise ValueError("变化项重复，先合并同一事实同一期间的证据")
+        seen.add(key)
         if "excerpt" in entry:
             excerpt = entry["excerpt"]
             if not isinstance(excerpt, str) or not excerpt.strip() or excerpt not in Path(baseline["summary"]).read_text():
@@ -116,6 +125,8 @@ def track(base, company, cutoff, changes=None):
                       f'判断影响：{entry["impact"]}']
             continue
         fact = facts[entry["fact_id"]]
+        if isinstance(entry.get("value"), bool) or not str(entry.get("value", "")).strip():
+            raise ValueError("数值变更不能使用空值或布尔值")
         if any(not str(entry.get(k) or "").strip() for k in ("period", "source", "impact")) or entry.get("value") is None:
             raise ValueError("变化项须列出期间、新值、来源与判断影响")
         for k in ("scope", "unit", "currency"):

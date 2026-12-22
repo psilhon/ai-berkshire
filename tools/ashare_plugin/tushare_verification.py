@@ -11,8 +11,8 @@ from .tushare import TushareClient
 FIELD_STATUSES = {"MATCH", "CONFLICT", "INSUFFICIENT"}
 
 MARKET_PRECEDENCE_FIELDS = {
-    "quote": {"close", "market_cap", "float_cap", "pe", "pb", "turnover_rate"},
-    "valuation": {"close", "market_cap", "float_cap", "pe", "pb", "turnover_rate"},
+    "quote": {"close", "market_cap", "float_cap", "pb", "turnover_rate"},
+    "valuation": {"close", "market_cap", "float_cap", "pb", "turnover_rate"},
     "equity-history": {"total_shares"},
 }
 
@@ -499,7 +499,7 @@ def _market_fields(
     ]
     if command in {"quote", "valuation"}:
         mappings.extend([
-            ("pe", "pe", "pe", "multiple", Decimal("1"), Decimal("1")),
+            ("pe", "pe_static", "pe", "multiple", Decimal("1"), Decimal("1")),
             ("pb", "pb", "pb", "multiple", Decimal("1"), Decimal("1")),
             ("turnover_rate", "turnover_rate", "turnover_rate", "percent", Decimal("1"), Decimal("1")),
             # 腾讯"动态PE"对齐 Tushare TTM 口径，用于定位 pe CONFLICT 是否为口径差。
@@ -792,7 +792,15 @@ def verify_command(
         fields = _announcement_fields(
             primary_data, results["anns_d"].get("data") or []
         )
-    return finalize_verification(fields, endpoints)
+    result = finalize_verification(fields, endpoints)
+    if command in {"quote", "valuation"} and results["daily_basic"].get("ok"):
+        period = _digits(primary_data.get("quote_time"))
+        same_day = [r for r in results["daily_basic"].get("data") or []
+                    if len(period) == 8 and r.get("trade_date") == period and r.get("ts_code") == ts_code]
+        if len(same_day) == 1:
+            row = same_day[0]
+            result["same_day"] = {k: row.get(k) for k in ("trade_date", "total_share", "pe", "pe_ttm")}
+    return result
 
 
 def safe_verify_command(

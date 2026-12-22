@@ -85,3 +85,5 @@ python3 scripts/full_analysis.py render-html --run-root "$RUN_ROOT"
 3. 执行 `finalize` 核对启动契约摘要、正式文件、审计快照与评审结果。仅 `APPROVED` 表示准出。报告回执中的 `doctor` 告警与 `research_draft` 状态。草稿须另行登记才进入复盘。
 
 所有产出仅供学习研究，不构成投资建议。
+
+**实证检查**　单独新跑时建立空的本轮证据目录，记录查询参数、可得日和原始文件校验值。分别验收取数、分析、审计和交付；组件试跑不能生成整轮通过记录。

@@ -358,3 +358,5 @@ python3 tools/ashare_data.py ird-interact 002475 --limit 20
 | ashare_data.py | `tools/ashare_data.py` | A股结构化取数（repurchase/dividend/insider-trades/announcements/ird-interact），承诺兑现核查 + 侧面验证一手源 | ✅ |
 
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
+
+**实证检查**　任职名单按公告日和起止日核对，未来届满日不能作为已离任证据。按人聚合多职务并核对同名，至少抽核任职公告或近期活动记录，未核实者标候选。

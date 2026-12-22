@@ -428,3 +428,5 @@ python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT"
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
 
 > **方法论移植声明**：第七步 7.0（预期差 Gap 表 / 反向 DCF / base rate 分位）、第七步半（独立观点检验）、第八步 8.x（预注册标定）的方法论移植自外部项目 `rollingSirius/equity-research-skill`（`references/expectations-investing.md`、`base-rates.md`、`valuation-methods.md`，MIT 许可证），经本项目纪律改写——保留四大师定性框架与 Tushare 冻结收据优势，补入"预期差可计算 + 结论可复算"一环。仅方法论移植，未引入外部脚本依赖（计算仍走 `financial_rigor.py`）。
+
+**实证检查**　估值表并列价格日、股本日、静态与滚动利润期间。缺同日股本时市值复算留空；同业倍数必须同口径，亏损样本单列。

@@ -196,6 +196,8 @@ def review(raw, observations, cutoff):
 
 def review_items(plan, template, observations, cutoff):
     registered = plan.get("schema") == SCHEMA
+    if plan_mode(plan) == "prospective" and day(plan["registered_on"]) > cutoff:
+        raise ValueError("登记日晚于复盘截止日")
     observed = index(observations)
     if observations.get("plan_sha256") != template["plan_sha256"]:
         raise ValueError("计划版本不匹配，请使用当时的原始计划")

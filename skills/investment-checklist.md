@@ -285,3 +285,5 @@ python3 tools/financial_rigor.py three-scenario \
 | financial_rigor.py | `tools/financial_rigor.py` | 估值验证与三轮情景建模（市值验算/估值核验） | ✅ |
 
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
+
+**实证检查**　每个结论附可反驳条件与证据状态。市值可复算、估值分母可比、利润可信度已核验分别检查，一项通过不能代替另一项。

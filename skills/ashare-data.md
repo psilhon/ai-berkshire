@@ -33,13 +33,13 @@ review-cadence: per-release
 |------|------|---------|-----------------|
 | `quote <代码>` | 实时行情快照 + 52周高低 + 价格双源核对 | — | 腾讯行情（盘中快照）+ 东财52周 + 新浪（独立价格第二源） |
 | `financials <代码>` | 近5年核心财务（营收/净利/EPS/ROE） | — | 东方财富 |
-| `valuation <代码>` | 估值指标（PE/PB/市值）+ 市值自洽验算 + 价格双源 + Tushare 股息率 | — | 腾讯行情 + 东财52周 + 新浪价格双源 |
+| `valuation <代码>` | 估值指标（PE/PB/市值）+ 同日股本复算 + 价格双源 + Tushare 股息率 | — | 腾讯行情 + 东财52周 + 新浪价格双源 |
 | `search <关键词>` | 公司名/拼音 → 股票代码（≤10条） | — | 东方财富 suggest |
 | `history <代码>` | 年报长序列：ROE/毛利率/净利率/OCF÷净利/利息覆盖 | `--years N`（1-50，默认10） | 东方财富（仅年报） |
 | `equity-history <代码>` | 股本变动史（增发/回购/配售及原因） | — | 东方财富 |
 | `signals <代码>` | 龙虎榜/资金流/解禁/融资融券四块信号（两融覆盖与时效见陷阱7） | `--date YYYY-MM-DD`（仅龙虎榜，且只在深交所备用源路径真正按日过滤） | 东财 → 新浪（资金流）/深交所（深市龙虎榜） |
 | `announcements <代码>` | 公司公告列表（含PDF链接） | `--limit N`（1-100，默认20） | 巨潮 → 深交所（深市）/东财（沪/北） |
-| `mainbz <代码>` | 主营业务构成 分产品 + 分地区（收入/占比/利润） | — | Tushare `fina_mainbz`（**分部独立第二源**，需 TUSHARE_TOKEN） |
+| `mainbz <代码>` | 主营业务构成 分产品 + 分地区（收入/占比/利润） | — | Tushare `fina_mainbz`（**分部核对渠道**，需 TUSHARE_TOKEN） |
 | `managers <代码>` | 管理层履历：姓名/职位/性别/出生年/学历/任职起止/简历 | — | Tushare `stk_managers`（**补履历缺口**，需 TUSHARE_TOKEN） |
 | `repurchase <代码>` | 股票回购：进度/数量/金额/价格上限 | — | Tushare `repurchase`（**回购结构化**，需 TUSHARE_TOKEN） |
 | `pledge <代码>` | 股权质押：比例趋势/笔数（高质押=治理红线） | — | Tushare `pledge_stat`（**治理风险信号**，需 TUSHARE_TOKEN） |
@@ -150,7 +150,7 @@ python3 tools/ashare_data.py signals <代码>
 ## 数据陷阱（转述数据前必读）
 
 1. **TOTAL_SHARE 是静态值**：东财财务主表的总股本字段是"当前股本"覆盖所有历史行，**禁止当历史股本用**；历史稀释/回购一律走 `equity-history`。
-2. **valuation 的市值验算是自洽检查**（市值÷价格反推股本，偏差恒近0），不是独立核验；真核验走 `python3 tools/financial_rigor.py verify-market-cap` + `equity-history` 的最新总股本。
+2. **valuation 用同日股本复算市值**，核对股本来源另走 `python3 tools/financial_rigor.py verify-market-cap` + `equity-history` 的最新总股本。
 3. **零依赖层无日K/OHLC 价格序列**：`kline` 命令（Tushare daily+adj_factor，前复权）已补此缺口但需 `TUSHARE_TOKEN`（Tier 0）；**无 token 时仓库不提供内建脚本**，需自行取数（如 `pip install akshare` 走腾讯源）——原 `tools/akshare_data.py` 因依赖未安装、零测试、从未被实际调用，已于 v3.10.13 移除（裁定见 `docs/adr/0001` 的 2026-09-04 修订）。历史价格分析的复权口径规则见 `skills/financial-data.md`「股价与复权」。
 4. **history 不输出自由现金流**：东财主表无可靠资本开支字段，FCF 须走现金流量表原文或第二来源。
 5. **financials 年报缺失自动降级**：查不到年报时会去掉年报过滤重查，结果可能混入季报——同比前先核对报告期。
@@ -297,3 +297,5 @@ python3 tools/ashare_data.py signals <代码>
 ```
 
 > 移交前按通用流程执行 `self-check`，同时人工复核以上声明。
+
+**实证检查**　三张主表的 --years 按已披露的合并年报期取数，逐条检查缺期提示。资金单位分别为 money-flow 万元、hsgt-top10 成交额元、sector-flow 同花顺亿元和东财元；文本统一转亿元。行业榜只比较同一分类体系。

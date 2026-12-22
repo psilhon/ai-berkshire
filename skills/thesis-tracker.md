@@ -302,3 +302,5 @@ python3 tools/research_review.py --plan "$PLAN" --observations "$OBS" --as-of "$
 | financial_rigor.py | `tools/financial_rigor.py` | 估值校验 | ✅ |
 
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
+
+**实证检查**　将预测期间、口径、最早可观察日期与披露来源写入跟踪表。区分草稿、已登记与事后整理，单季或年初至今值不能直接兑现全年目标。

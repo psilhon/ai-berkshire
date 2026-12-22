@@ -122,6 +122,11 @@ class ReviewCliTests(unittest.TestCase):
         self.assertIn("原值（Q1）：20", page.read_text())
         self.assertIn("新值（Q2）：21", page.read_text())
         self.assertEqual(str(page), self.cli(*args)["output"])
+        original = patch["items"]
+        for items in ([original[0]] * 2, [dict(original[0], published_on="2025-09-02")],
+                      [dict(original[0], value=False)], [dict(original[1], fact_id="f")]):
+            self.put("update.json", dict(patch, items=items))
+            self.cli(*args, fail=True)
         patch["items"][1]["excerpt"] = "不存在"
         self.put("update.json", patch)
         self.cli(*args, fail=True)

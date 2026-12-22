@@ -94,13 +94,15 @@ _CELL_NUM_RE = re.compile(
 
 
 def _is_year_context(num_str: str, text: str, end: int) -> bool:
-    """紧跟"年"字的 19xx/20xx 是期间语境（如 "2023年约20.5亿美元"），不是待核验数据点。
+    """带年月日或紧跟"年"字的 19xx/20xx 是期间语境（如 "2023年约20.5亿美元"），不是待核验数据点。
 
     end 为数字在 text 中的结束位置；带单位的量（如 "营收2023亿元"）后跟的是单位不是"年"，
     不受此过滤影响。
     """
     cleaned = num_str.replace(',', '').replace('，', '').strip()
-    return bool(_BARE_YEAR_RE.fullmatch(cleaned)) and text[end:end + 1] == '年'
+    return bool(_BARE_YEAR_RE.fullmatch(cleaned)) and bool(
+        re.match(r'年|-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)', text[end:])
+    )
 
 
 def _table_cells(line):

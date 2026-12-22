@@ -17,3 +17,5 @@ review-cadence: per-release
 - **多公司对比**。默认按标准口径分别核验，统一期间和货币单位，输出一张差异表、分歧和缺证项。未明确请求时不批量启动深度研究。
 
 标准档在授权的本地报告目录内保存带标题的 Markdown，执行 `python3 tools/full_analysis_html.py --report "$REPORT" --company "$COMPANY" --code "$CODE" --as-of "$AS_OF"` 生成同名 HTML，返回实际路径。若用户选择只预览，保留对话内结果。
+
+**实证检查**　独立新跑先列待验证问题、必要字段和截止日，从原始来源重新取数。缺公司基线时允许单项事实核查，不声明已完成全量研究或增量比较。
