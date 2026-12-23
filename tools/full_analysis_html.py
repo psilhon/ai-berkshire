@@ -327,10 +327,11 @@ def _inline(text: str) -> str:
 
     # code 先行，保护其内容不被 bold/italic 处理
     text = re.sub(r"`([^`]+)`", lambda m: _stash(f"<code>{_esc(m.group(1))}</code>"), text)
-    # 链接（仅安全协议）
+    # 离线索引只接受正式分项的两级相对路径。
     def _link(m: re.Match) -> str:
         label, url = m.group(1), m.group(2).strip()
-        if not re.match(r"^(https?://|mailto:)", url) or any(c.isspace() for c in url):
+        report = re.fullmatch(r"[0-9]{2}-[\w-]+/[0-9]{2}-[a-z][a-z0-9-]*\.md", url)
+        if not report and (not re.match(r"^(https?://|mailto:)", url) or any(c.isspace() for c in url)):
             return _stash(_esc(label))
         return _stash(f'<a href="{_esc(url, quote=True)}">{_esc(label)}</a>')
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link, text)

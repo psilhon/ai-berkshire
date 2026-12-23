@@ -2,7 +2,7 @@
 import argparse
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from statistics import median, quantiles
 
@@ -17,6 +17,7 @@ CYCLES = {"earnings": 150, "credit": 65, "loan": 65, "industry": 80}
 for name in CYCLES:
     UNITS[name] = UNITS[name + "_prior"] = "%"
 RANGES = {"pe_rank", "up_pct", "up5", "ma20"}
+CN10Y = "EMM00166466"  # 东方财富 RPTA_WEB_TREASURYYIELD，百分数
 
 
 def number(value):
@@ -24,6 +25,29 @@ def number(value):
     if not v.is_finite():
         raise ValueError("非有限数")
     return v
+
+
+def check_treasury(curve, facts, observed):
+    """用同一条 10 年期序列复算水平和月变化，避免误取 30 年。"""
+    last = observed.replace(day=1) - timedelta(days=1)
+    target = last.replace(day=min(last.day, observed.day))
+    rates = {}
+    for row in curve["result"]["data"]:
+        day = date.fromisoformat(row["SOLAR_DATE"][:10])
+        if day > observed or day < target - timedelta(days=7):
+            continue
+        if day in rates:
+            raise ValueError("国债序列日期重复")
+        rates[day] = row.get(CN10Y)
+    base = max((day for day in rates if day <= target), default=None)
+    if base is None or rates.get(base) is None or rates.get(observed) is None:
+        raise ValueError("缺少 10 年期国债观察日或月基期原值")
+    level, prior = number(rates[observed]), number(rates[base])
+    change = (level - prior) * 100
+    if facts.get("bond10") != level or facts.get("bond_month") != change:
+        raise ValueError("10 年国债收益率或月变化与原始曲线不一致")
+    return dict(field=CN10Y, observed=observed.isoformat(), base=base.isoformat(),
+                current_pct=level, prior_pct=prior, change_bp=change)
 
 
 def validate(snapshot):
@@ -44,6 +68,15 @@ def validate(snapshot):
             publisher = source_identity(record["origin"])
             if not publisher or not record["ref"].strip():
                 raise ValueError(f"{key} 来源不明")
+            if key in ("bond10", "bond_month"):
+                field = record.get("field")
+                refs = set(re.findall(r"EMM\d{8}", record["ref"].upper()))
+                if field is not None and not isinstance(field, str):
+                    raise ValueError(f"{key} field 需为字段名")
+                if ((field and field.upper().startswith("EMM") and field.upper() != CN10Y)
+                        or (refs and CN10Y not in refs)
+                        or (len(refs) > 1 and (field or "").upper() != CN10Y)):
+                    raise ValueError(f"{key} 需要 10 年期国债字段 {CN10Y}")
             sources.add(publisher)
             v = number(record["value"])
             if ((key in RANGES and not 0 <= v <= 100)
@@ -116,8 +149,12 @@ def synthesis(r):
     return "分层跟踪，未确认共同驱动"
 
 
-def review(snapshot, stocks=None):
+def review(snapshot, stocks=None, *, curve=None):
     facts, status = validate(snapshot)
+    if curve is not None:
+        if not {"bond10", "bond_month"} <= facts.keys():
+            raise ValueError("原始曲线复核须同时提供有效的 bond10 和 bond_month")
+        treasury = check_treasury(curve, facts, date.fromisoformat(snapshot["facts"]["bond10"]["observed"]))
     result = assess(facts)
     required = set(UNITS) - {"turnover_high"}
     if facts.get("volume_ratio", 0) > D("1.8"):
@@ -126,6 +163,8 @@ def review(snapshot, stocks=None):
     out = dict(cutoff=snapshot["cutoff"], inputs=facts, verification=status, missing=missing,
                signals=result, interpretation=synthesis(result),
                audit="PARTIAL" if missing or set(status.values()) != {"双源"} else "PASS")
+    if curve is not None:
+        out["treasury_check"] = treasury
     out["cycle_change_pp"] = {
         name: facts[name] - facts[name + "_prior"]
         for name in CYCLES if name in facts and name + "_prior" in facts
@@ -146,11 +185,27 @@ def review(snapshot, stocks=None):
     return out
 
 
+def audit_table(snapshot, result):
+    """为正文抽检保留原始观察日和核验状态，缺失及冲突项见 JSON。"""
+    lines = ["| 指标 | 观测值 | 观察日 | 核验 |", "|---|---:|---|---|"]
+    for key, value in result["inputs"].items():
+        row = snapshot["facts"][key]
+        lines.append(f"| {key} | {value:.6f} {row['unit']} | {row['observed']} "
+                     f"| {result['verification'][key]} |")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--stocks", type=Path)
+    parser.add_argument("--eastmoney-curve", type=Path, help="东方财富国债原始 JSON，复算 10 年收益率和月变化")
+    parser.add_argument("--table", action="store_true", help="将有效观测值作为 Markdown 抽检底表输出")
     args = parser.parse_args()
-    result = review(json.loads(args.snapshot.read_text(), parse_float=D),
-                    json.loads(args.stocks.read_text(), parse_float=D) if args.stocks else None)
-    print(json.dumps(result, default=str, ensure_ascii=False, indent=2))
+    snapshot = json.loads(args.snapshot.read_text(), parse_float=D)
+    result = review(snapshot,
+                    json.loads(args.stocks.read_text(), parse_float=D) if args.stocks else None,
+                    curve=json.loads(args.eastmoney_curve.read_text(), parse_float=D)
+                    if args.eastmoney_curve else None)
+    print(audit_table(snapshot, result) if args.table else
+          json.dumps(result, default=str, ensure_ascii=False, indent=2))

@@ -33,7 +33,7 @@ review-cadence: per-release
 
 ### 全量运行的复盘草稿
 
-全量分析的建立和追踪模式都在本次论文末尾写一个 `research-plan` 围栏代码块。只放 `items`，逐项对应正文明确提出的未来假设。每项采用 `docs/research-review.md` 的 v2 字段，并补充稳定的 `series` 指标组。同一指标不同观察期使用不同 ID。仅有定性判断时写 `{"items":[]}`，在正文说明原因，不补造阈值。以下为合成格式示例，实际执行时替换全部示例值和证据。
+全量分析的建立和追踪模式都在本次论文末尾写一个 `research-plan` 围栏代码块。只放 `items`，逐项对应正文明确提出的未来假设。联合判定规则单列在正文或独立 JSON 附录，禁止把 `kind=rule` 混入计分项。仅观察项触发复核，不自动削弱或否决。每项采用 `docs/research-review.md` 的 v2 字段，并补充稳定的 `series` 指标组。同一指标不同观察期使用不同 ID。仅有定性判断时写 `{"items":[]}`，在正文说明原因，不补造阈值。以下为合成格式示例，实际执行时替换全部示例值和证据。
 
 ```research-plan
 {"items":[{"id":"A1","series":"product_gross_margin","metric":"示例公司产品甲单季毛利率","kind":"assumption","low":"30","due":"2027-03-31","basis":{"currency":"CNY","unit":"%","period":"quarter","start":"2027-01-01","comparison":"level","scope":"产品甲毛利除以该产品收入"},"availability":"watch_only","evidence":"季报未拆分产品甲成本，无法用合并数据核验"}]}
@@ -138,6 +138,8 @@ python3 tools/research_review.py --plan "$PLAN" --template --output "$TEMPLATE"
 ---
 
 ## 模式B：追踪检查
+
+建立记录保留原假设和估计。新披露替代代理值时，列出同一滚动期间的经营现金流、购建支出和有效基准，注明旧值停用。分列单项达标与整体升级，预先写清生效日、优先级、阈值边界、观察窗口、缺值处理和敏感性对照。后补规则注明修订日，禁止倒填原登记。
 
 ### B1：读取现有论文
 
@@ -304,3 +306,5 @@ python3 tools/research_review.py --plan "$PLAN" --observations "$OBS" --as-of "$
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
 
 **实证检查**　将预测期间、口径、最早可观察日期与披露来源写入跟踪表。区分草稿、已登记与事后整理，单季或年初至今值不能直接兑现全年目标。
+
+**核验步骤**　登记相对收益时固定标的、基准代码、币种、起止日及分红处理。价格指数配未复权价格，含分红收益另配全收益基准。观察日未到时只报待观察。

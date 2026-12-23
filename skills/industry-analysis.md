@@ -423,6 +423,10 @@ python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT"
 
 ---
 
+## 结论复核
+
+逐股标明报价日期、来源和可比性，按代码列全池、可筛、已检、留用和未检原因。保留率只用已检分母。分开历史库总行数和窗口内去重交易日，利润总额占比不得称净利率。事前固定 PEG 年期、接近阈值及 ROE 口径，按 docs/screen-evidence.md 复算 funnel_valuation 和 funnel_roe。亏损转盈不适用 PEG 放宽，缺失增速不能标为接近通过。分列严格通过、四项通过待复核及不足四项的数量。未约定容差时不自动标黄，组内唯一也可空席。
+
 ## 依赖与资源清单
 
 本 Skill 依赖以下外部工具与资源（根路径 `$BERKSHIRE_ROOT`）：
@@ -434,3 +438,7 @@ python3 tools/report_audit.py verdict --report "$REPORT" --results-file "$AUDIT"
 > **自检**：所有路径均为 `$BERKSHIRE_ROOT` 仓库内文件，已确认存在。新增依赖需同步更新本清单。
 
 **实证检查**　五项分别记录 PASS、NEAR、FAIL 或 UNKNOWN，按 docs/screen-evidence.md 检查。金融业单列，护城河门槛另审；行业估值缺参照时保留 UNKNOWN。
+
+**样本核验**　申万成员与当前上市名单按代码求交集，列出无法匹配数量；普通行业分类另表，不拼接排名。按同一交易日比较 PE，静态、滚动与指数口径不明者只列值，不能直接据此判定折溢价或第五分位。
+
+**趋势复核**　若盈利项采用“最近一年加权 ROE 超过 15% 或连续三年严格改善”，按从早到晚传入三年值，争议年度留空。末年未过且已知任一对年份不递增时，缺失值无法扭转判断。逐项记录缺数会不会改变去向，避免所有短序列都进待补证。

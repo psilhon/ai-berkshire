@@ -161,7 +161,7 @@ python3 scripts/review.py register
 
 在 WorkBuddy 说“更新腾讯研究”。按需核对上次研究之后的公告、财报和重大事件，仅重算发生变化的判断与估值。默认不触发深度重研。变化记录与正式观察分开保存。
 
-维护时可先用 `python3 scripts/review.py track --company "$CODE"` 查看基线，再加 `--changes "$CHANGES"` 生成一份独立的变化报告。变化文件使用同一 `company`、`run_id`，附 `as_of` 及 `items`。每项提供新值 `value`、来源 `source` 和判断影响 `impact`。数值还要指定基线 `fact_id`、新期间 `period` 以及相同的 `currency`、`unit`、`scope`。文字判断用原总结中的逐字摘录 `excerpt`。原始证据缺失或口径变化时先说明，不能直接比较。
+维护时可先用 `python3 scripts/review.py track --company "$CODE"` 查看基线，再加 `--changes "$CHANGES"` 生成一份独立的变化报告。变化文件使用同一 `company`、`run_id`，附 `as_of` 及 `items`。每项提供新值 `value`、来源 `source`、来源发布日期 `published_on`（YYYY-MM-DD，不晚于变化截止日）和判断影响 `impact`。数值还要指定基线 `fact_id`、新期间 `period` 以及相同的 `currency`、`unit`、`scope`。文字判断用原总结中的逐字摘录 `excerpt`。原始证据缺失或口径变化时先说明，不能直接比较。
 
 ## 研究首页
 

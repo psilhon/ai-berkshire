@@ -27,6 +27,27 @@ def generate(root: Path, manifest: dict) -> dict:
     if digest != artifact["sha256"]:
         raise ValueError("论文摘要不匹配")
     text = raw.decode("utf-8").replace("\r\n", "\n")
+    plan = parse_plan(text, manifest)
+    if plan.get("status") == "skipped":
+        return plan
+    # 独立 schema 防止草稿误入复盘分母。文件名随来源版本变化，重复准出只比对。
+    plan.update(schema="research-draft/v1", run_id=run["run_id"],
+                origin=artifact["path"], origin_sha256=digest)
+    path = root / "evidence" / f"research-draft-{digest}.json"
+    path.resolve().relative_to(root)
+    content = json.dumps(plan, indent=2, ensure_ascii=False) + "\n"
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write(content)
+    except FileExistsError:
+        if path.read_text(encoding="utf-8") != content:
+            raise ValueError("已有草稿内容不同，拒绝覆盖")
+    return {"status": "draft", "path": path.relative_to(root).as_posix(),
+            "items": len(plan["items"]), "origin_sha256": digest}
+
+
+def parse_plan(text: str, manifest: dict) -> dict:
+    """在登记前和准出后共用附录校验，不读写正式计划。"""
     marker = r"^```research-plan[ \t]*$"
     starts = list(re.finditer(marker, text, re.MULTILINE))
     if not starts:
@@ -44,24 +65,11 @@ def generate(root: Path, manifest: dict) -> dict:
     company = manifest["company"]["code"]
     if not isinstance(company, str) or not company.strip():
         raise ValueError("缺少公司代码")
-    plan = dict(schema=rr.SCHEMA, as_of=run["as_of"], company=company, items=payload["items"])
+    plan = dict(schema=rr.SCHEMA, as_of=manifest["run"]["as_of"], company=company, items=payload["items"])
     rr.plan_template(json.dumps(plan, allow_nan=False).encode("utf-8"))
     for row in plan["items"]:
         if not isinstance(row.get("series"), str) or not row["series"].strip():
             raise ValueError(f"{row['id']} 缺少 series")
         if {"actual", "observed_on", "registered_on", "revised_on", "benchmark_pct"} & row.keys():
             raise ValueError(f"{row['id']} 草稿不得包含登记或观察结果")
-    # 独立 schema 防止草稿误入复盘分母。文件名随来源版本变化，重复准出只比对。
-    plan.update(schema="research-draft/v1", run_id=run["run_id"],
-                origin=artifact["path"], origin_sha256=digest)
-    path = root / "evidence" / f"research-draft-{digest}.json"
-    path.resolve().relative_to(root)
-    content = json.dumps(plan, indent=2, ensure_ascii=False) + "\n"
-    try:
-        with path.open("x", encoding="utf-8") as stream:
-            stream.write(content)
-    except FileExistsError:
-        if path.read_text(encoding="utf-8") != content:
-            raise ValueError("已有草稿内容不同，拒绝覆盖")
-    return {"status": "draft", "path": path.relative_to(root).as_posix(),
-            "items": len(plan["items"]), "origin_sha256": digest}
+    return plan

@@ -44,16 +44,27 @@ python3 scripts/full_analysis.py next-work --run-root "$RUN_ROOT" --methodology-
 
 单元只写 `$RUN_ROOT/evidence/attempts/$SKILL_ID/$ATTEMPT_ID/`，以下记作 `$ATTEMPT_DIR`。报告标明数据截止日、直接来源和仅供学习研究，按 `SKILLS-GUIDE.md` 核验关键数据。依据本单元的报告指引组织章节，实质性检查由 `tools/substance.py` 统一执行。
 
+要求整轮评估时，向每个研究者说明审计要求。每份适用报告至少登记一条本单元真实事实，尽量覆盖核心论断，附可定位的来源、期间、范围、币种和单位。独立编号，引用共享来源时保留原编号，不得抢占其他单元的事实。涉及计算时提供实际可重放参数。抽检清单和角色稿不能替代事实账本。
+
 ```bash
+evidence_args=()
+if [[ "$RESULT_STATUS" == PASS || "$RESULT_STATUS" == PASS_WITH_LIMITATIONS ]]; then
+  evidence_args=(--for-audit --extra-evidence "$ATTEMPT_DIR/facts.json" --extra-sources "$ATTEMPT_DIR/sources.json")
+  if [[ -f "$ATTEMPT_DIR/calculations.json" ]]; then
+    evidence_args+=(--extra-calculations "$ATTEMPT_DIR/calculations.json")
+  fi
+fi
 python3 scripts/full_analysis.py self-check --run-root "$RUN_ROOT" \
   --skill-id "$SKILL_ID" --report "$ATTEMPT_DIR/report.md"
 python3 scripts/mk_result_bundle.py --run-root "$RUN_ROOT" --skill-id "$SKILL_ID" \
   --work-unit-id "$WORK_UNIT_ID" --attempt-id "$ATTEMPT_ID" \
-  --report "$ATTEMPT_DIR/report.md" --status "$RESULT_STATUS"
+  --report "$ATTEMPT_DIR/report.md" --status "$RESULT_STATUS" "${evidence_args[@]}"
 python3 scripts/full_analysis.py submit-result --run-root "$RUN_ROOT" --result "$ATTEMPT_DIR/result.json"
 ```
 
-每一步成功后再执行下一步。按真实情况选状态，限制和不适用须按生成器要求提交依据。`result.json` 必须由生成器产生。lean 模式空账本合法，禁止编造证据。由 Gate 验收并写入正式目录。平台有真实用量回执时按 `SKILLS-GUIDE.md` 登记，缺失值不估填。
+每一步成功后再执行下一步。按真实情况选状态，限制和不适用须按生成器要求提交依据。`result.json` 必须由生成器产生。仅交付且不评估时可省略上述审计参数，此时 lean 模式空账本合法，但无法通过整轮审计。禁止编造证据。由 Gate 验收并写入正式目录。平台有真实用量回执时按 `SKILLS-GUIDE.md` 登记，缺失值不估填。
+
+整轮评估先在收口前执行一次 `audit`，登记总结后重新执行。遇到 `no_skill_evidence` 时，`submit-correction` 不能新增事实编号。对缺失原始证据的单元执行 `rework`，按 `next-work` 的 `reuse_base_attempt` 复用本轮原稿、独立角色稿与原始数据，补齐真实账本后重验。审计会把计算回执写入账本。先完成审计，再准备评审简报。若报告或证据变更，重新 prepare 并逐项复审受影响单元。ingest 会对照当前报告和证据拒收过期裁决。
 
 ## 失败处理
 
@@ -64,6 +75,10 @@ python3 scripts/full_analysis.py mark-failed --run-root "$RUN_ROOT" --skill-id "
 ```
 
 确定补做时给上述命令追加 `--retry`，重新排队后再派发。只在实际派发时计次。仍有未完成或失败项时保留部分结果，不能登记正式总结。
+
+## 修订复验
+
+正文存在重大错误时，先在运行目录外保存原稿和审阅问题清单，使用 rework 逐项返工。按指标、同义词和数值检索全部正式分项、摘要、表格、下游引用及归属账本，逐处核实。将初评未列出的重复错误单列复验。保留原始取材范围，避免把某次空查询外推为当前账本为空。复用角色原件时保留分歧及整合者裁决。核对每个问题的原句、替换依据和计算，按 [修订复验](../docs/revision-audit.md) 对照原稿与修订稿。修订中新出现的冲突用 forbid 检查全文及指定事实，避免附录正确而正文仍错。涉及结构化字段的修订使用 facts 核对归属和新值，尤其检查终值期间、报价者、筛选数量及保留率。若事实或计算改用新编号，先用 reconcile-evidence 预览，逐项确认撤回后按编号归档，保留仍有效的增量证据。未清除的问题继续返工或明确撤回无依据的结论。复验后再跑整轮审计与队列检查，独立评审仍须阅读原文。
 
 ## 收口与交付
 
@@ -87,3 +102,5 @@ python3 scripts/full_analysis.py render-html --run-root "$RUN_ROOT"
 所有产出仅供学习研究，不构成投资建议。
 
 **实证检查**　单独新跑时建立空的本轮证据目录，记录查询参数、可得日和原始文件校验值。分别验收取数、分析、审计和交付；组件试跑不能生成整轮通过记录。
+
+**离线索引**　以正式分项的相对路径为链接文字和目标，例如 `[01-数据与快筛/01-ashare-data.md](01-数据与快筛/01-ashare-data.md)`。逐条核对目标存在、页面可达与登记摘要一致。

@@ -61,6 +61,15 @@ class DraftTests(unittest.TestCase):
             self.assertEqual(self.generate()["status"], "skipped")
         self.assertFalse(list((self.root / "evidence").iterdir()))
 
+    def test_composite_rule_is_not_a_scored_observation(self):
+        rule = dict(self.item, id="R", kind="rule")
+        with self.assertRaises(ValueError):
+            research_draft.parse_plan(self.block(self.item, rule), self.manifest)
+        text = self.report + "```json\n" + json.dumps(rule) + "\n```"
+        result = research_draft.parse_plan(text, self.manifest)
+        self.assertEqual(result["items"], [self.item])
+        self.assertFalse(list((self.root / "evidence").iterdir()))
+
     def test_invalid_or_ambiguous_input(self):
         for body in (self.report * 2, self.report[:-4], self.block(self.item, self.item),
                      self.block(dict(self.item, series="")), self.block(dict(self.item, actual=33)),

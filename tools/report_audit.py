@@ -93,6 +93,9 @@ _CELL_NUM_RE = re.compile(
 )
 
 
+_ISO_DATE_RE = re.compile(r'(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)')
+
+
 def _is_year_context(num_str: str, text: str, end: int) -> bool:
     """带年月日或紧跟"年"字的 19xx/20xx 是期间语境（如 "2023年约20.5亿美元"），不是待核验数据点。
 
@@ -106,6 +109,9 @@ def _is_year_context(num_str: str, text: str, end: int) -> bool:
 
 
 def _table_cells(line):
+    # 保留可见数值，避免域名和路径中的数字被当作财务数据。
+    line = re.sub(r'\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)', r'\1', line)
+    line = re.sub(r'<https?://[^>\s]+>', '', line)
     # 只移除行边界的分隔符。空表头和空数据格都必须占据原来的列。
     if line.startswith("|"):
         line = line[1:]
@@ -147,7 +153,9 @@ def _parse_md_tables(lines: list) -> tuple:
                         # 提取 cell 中的数字+单位；紧跟"年"的 19xx/20xx 是期间语境
                         # （如 "2023年约20.5亿美元"），跳过后取同一单元格里真正的量
                         m = None
-                        saw_year = False
+                        # 跳过完整日期，避免只滤去年份后又取到月份或日。
+                        cell, dates = _ISO_DATE_RE.subn(' ', cell)
+                        saw_year = bool(dates)
                         for cand in _CELL_NUM_RE.finditer(cell):
                             if _is_year_context(cand.group(1), cell, cand.end(1)):
                                 saw_year = True

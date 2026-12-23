@@ -130,6 +130,8 @@ def plan_template(raw):
             if not str(row.get("benchmark") or "").strip():
                 raise ValueError("须事先指定基准")
             blank["benchmark_pct"] = None
+            if registered:
+                blank["benchmark"] = row["benchmark"]
         else:
             raise ValueError(f"未知复盘类型：{kind}")
         blanks.append(blank)
@@ -194,6 +196,39 @@ def review(raw, observations, cutoff):
     return _review(*plan_template(raw), observations, cutoff)
 
 
+def _check_price_returns(company, row, obs):
+    """核对未复权价格收益。每一渠道须同时覆盖标的、基准及两端收盘。"""
+    key = row["id"]
+    basis = row["basis"]
+    quotes = obs["price_quotes"]
+    if (basis["unit"] != "%" or basis["comparison"] != "level"
+            or not company or company == row["benchmark"] or basis["start"] >= row["due"]):
+        raise ValueError(f"{key} 价格收益要求不同标的、递增日期和百分数水平值")
+    if not isinstance(quotes, dict) or set(quotes) != set(obs["sources"]):
+        raise ValueError(f"{key} 价格渠道与来源列表不匹配")
+    expected = {(code, d) for code in (company, row["benchmark"])
+                for d in (basis["start"], row["due"])}
+    reference = {}
+    # 指数渠道的展示精度可不同，收盘与收益都要对齐，不能只核对相对差。
+    for source, rows in quotes.items():
+        if not isinstance(rows, list) or len(rows) != 4:
+            raise ValueError(f"{key} {source} 须有四条收盘价")
+        values = {}
+        for item in rows:
+            pair = item["code"], item["day"]
+            price = number(item["close"])
+            if pair not in expected or pair in values or price <= 0:
+                raise ValueError(f"{key} 收盘价代码、日期或数值不合规")
+            values[pair] = price
+            reference.setdefault(pair, []).append(price)
+        for code, field in ((company, "actual"), (row["benchmark"], "benchmark_pct")):
+            pct = (values[code, row["due"]] / values[code, basis["start"]] - 1) * 100
+            if abs(pct - number(obs[field])) > Decimal("0.005"):
+                raise ValueError(f"{key} {source} 的 {field} 与收盘价复算不符")
+    if any(max(v) - min(v) > Decimal("0.005") for v in reference.values()):
+        raise ValueError(f"{key} 同一收盘价跨渠道差异超出展示精度")
+
+
 def review_items(plan, template, observations, cutoff):
     registered = plan.get("schema") == SCHEMA
     if plan_mode(plan) == "prospective" and day(plan["registered_on"]) > cutoff:
@@ -245,6 +280,13 @@ def review_items(plan, template, observations, cutoff):
         if not isinstance(sources, list) or len({source_identity(s) for s in sources} - {None}) < 2:
             detail["status"] = "insufficient_sources"
             continue
+        if registered and row["kind"] == "relative_return":
+            if obs.get("benchmark") != row["benchmark"]:
+                detail.update(status="basis_mismatch", differences={
+                    "benchmark": {"expected": row["benchmark"], "observed": obs.get("benchmark")}})
+                continue
+            if "price_quotes" in obs:
+                _check_price_returns(plan["company"], row, obs)
         metrics = contributions[key] = defaultdict(list)
         detail.update(status="reviewed", **_score(row, obs, metrics))
         if type(obs.get("requires_revision", False)) is not bool:

@@ -423,7 +423,7 @@ class TestPluginCommands(OfflineAshareDataTestCase):
 
 class TestTushareCliVerification(OfflineAshareDataTestCase):
     @mock.patch.object(ashare_data, "safe_verify_command")
-    def test_valuation_conflict_prints_tushare_effective_value(self, verify):
+    def test_valuation_conflict_preserves_both_pb_values(self, verify):
         verify.return_value = {
             "provider": "tushare",
             "configured": True,
@@ -434,13 +434,13 @@ class TestTushareCliVerification(OfflineAshareDataTestCase):
             "fields": [{
                 "field": "pb",
                 "status": "CONFLICT",
-                "primary_value": "0.87",
+                "primary_value": "1.10",
                 "verification_value": "0.8468",
                 "primary_source": "tencent",
                 "verification_source": "tushare.daily_basic",
                 "period": "20260717",
                 "unit": "multiple",
-                "deviation_pct": "2.67",
+                "deviation_pct": "23.02",
             }],
         }
 
@@ -450,8 +450,9 @@ class TestTushareCliVerification(OfflineAshareDataTestCase):
             ok = ashare_data.cmd_valuation("600036")
 
         self.assertTrue(ok)
-        self.assertIn("PB:         0.8468", output.getvalue())
-        self.assertIn("Tushare 覆盖: pb 0.87 -> 0.8468", output.getvalue())
+        self.assertIn("腾讯 PB:    1.10", output.getvalue())
+        self.assertIn("pb 待核：腾讯 1.10，Tushare 0.8468", output.getvalue())
+        self.assertNotIn("覆盖: pb", output.getvalue())
 
     @mock.patch.object(ashare_data, "safe_verify_command")
     def test_successful_quote_prints_verification_without_changing_success(self, verify):

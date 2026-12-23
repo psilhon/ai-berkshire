@@ -3,6 +3,7 @@ import argparse
 import json
 from datetime import date
 from pathlib import Path
+from statistics import median
 
 from financial_rigor import exact
 
@@ -34,6 +35,7 @@ def quality(company_type, years, end):
         return values
 
     result = {}
+    derived = {}
     for key, n in WINDOWS.items():
         if company_type in FINANCIAL and key not in ("roe", "net_margin", "dilution"):
             continue
@@ -52,12 +54,63 @@ def quality(company_type, years, end):
                     value = sum(cf)-sum(other)
         else:
             values = series(key, n)
+            if key == "interest" and not values:
+                profit = series("total_profit", 1)
+                expense = series("fin_exp_int_exp", 1, positive=True)
+                if profit and expense:
+                    values = [(profit[0] + expense[0]) / expense[0]]
+                    derived[key] = "(total_profit + fin_exp_int_exp) / fin_exp_int_exp"
             if values:
                 value = sum(values)/n
         result[key] = value
     missing = [key for key, value in result.items() if value is None]
-    return dict(values=result, missing=missing, coverage=f"{len(result)-len(missing)}/{len(result)}",
+    return dict(values=result, derived=derived, missing=missing, coverage=f"{len(result)-len(missing)}/{len(result)}",
                 status="待补证" if missing else "待核验来源与豁免")
+
+
+def funnel_roe(years, threshold=15):
+    """三年加权 ROE 从早到晚排列。无可比值或未决冲突用 None。"""
+    if not isinstance(years, list) or len(years) != 3:
+        raise ValueError("请按顺序提供三个年度 ROE")
+    known = [exact(v) for v in years if v is not None]
+    limit = exact(threshold)
+    if not all(n.is_finite() for n in [*known, limit]):
+        raise ValueError("ROE 与门槛必须为有限数值")
+    if years[-1] is None:
+        return "UNKNOWN"
+    if known[-1] > limit:
+        return "PASS"
+    # 已知两年没有严格递增时，补上其余年份也无法改变趋势判断。
+    if any(a >= b for a, b in zip(known, known[1:])):
+        return "FAIL"
+    return "PASS" if len(known) == 3 else "UNKNOWN"
+
+
+def funnel_valuation(spec, end):
+    """同口径正 PE 低于行业或上年正增长 PEG 严格低于 1.5。"""
+    if spec["growth_year"] != end:
+        raise ValueError("PEG 增速年度必须与筛选年度一致")
+    pe, industry, growth = (exact(spec[k]) if spec[k] is not None else None
+                            for k in ("pe", "industry_pe", "growth_pct"))
+    if any(n is not None and not n.is_finite() for n in (pe, industry, growth)):
+        raise ValueError("估值参数必须为有限值")
+    if pe is None or pe <= 0 or industry is None or industry <= 0:
+        return {"status": "UNKNOWN", "peg": None}
+    # 亏损转盈的正同比不能用作 PEG 的分母。
+    if "prior_profit" in spec:
+        prior = spec["prior_profit"]
+        if prior is None:
+            growth = None
+        elif not exact(prior).is_finite():
+            raise ValueError("上年归母利润必须为有限值")
+        elif exact(prior) <= 0:
+            growth = exact(0)
+    peg = pe / growth if growth is not None and growth > 0 else None
+    if pe < industry or (peg is not None and pe < growth * exact("1.5")):
+        status = "PASS"
+    else:
+        status = "UNKNOWN" if growth is None else "FAIL"
+    return {"status": status, "peg": peg}
 
 
 def funnel(checks):
@@ -73,6 +126,22 @@ def funnel(checks):
     if passed == 5:
         return "保留"
     return "标黄" if "NEAR" in checks else "复核未过项"
+
+
+def bottleneck(checks):
+    """供给集中度、扩产周期、替代难度、产能利用率、需求增速、客户验证周期。"""
+    if not isinstance(checks, list) or len(checks) != 6 or not set(checks) <= {
+            "RED", "YELLOW", "GREEN", "UNKNOWN"}:
+        raise ValueError("瓶颈核查须列出六项状态")
+
+    def grade(n):
+        return "S" if n >= 4 else "A" if n == 3 else "B" if n else "非瓶颈"
+
+    low = checks.count("RED")
+    missing = checks.count("UNKNOWN")
+    high = low + missing
+    return dict(red_range=[low, high], coverage=f"{6-missing}/6",
+                level=grade(low) if grade(low) == grade(high) else "待补证")
 
 
 def earnings(checks):
@@ -93,6 +162,43 @@ def earnings(checks):
     return dict(lower_bound=score, level=level, missing=missing, coverage=f"{len(RISK)-len(missing)}/{len(RISK)}")
 
 
+def allowance_check(code, rows, end, cutoff):
+    """按年末合并应收账款原值计算准备率，损益表的净转回不参与比较。"""
+    rates = {}
+    for row in rows:
+        issuer = row["code"]
+        if not isinstance(issuer, str) or not issuer.strip() or issuer in rates:
+            raise ValueError("准备率样本代码缺失或重复")
+        if row["year"] != end or not date(end, 12, 31) <= date.fromisoformat(row["available"]) <= cutoff:
+            raise ValueError("准备率比较的年度或可得日有误")
+        gross, allowance, net = (exact(row[k]) for k in ("gross", "allowance", "net"))
+        if (not all(x.is_finite() for x in (gross, allowance, net))
+                or gross <= 0 or allowance < 0 or net < 0 or gross - allowance != net):
+            raise ValueError("应收账款原余额减坏账准备须等于账面净额")
+        rates[issuer] = allowance / gross * 100
+    own = rates.pop(code, None)
+    benchmark = median(rates.values()) if rates else None
+    status = "SKIP"
+    if own is not None and benchmark is not None and benchmark > 0:
+        status = "FAIL" if own < benchmark / 2 else "WARN" if own < benchmark else "PASS"
+    return dict(rate_pct=own, peers_pct=rates, median_pct=benchmark, status=status)
+
+
+def scorecard(entries):
+    """逐条核查模式要求覆盖全部规则。跳过必须保留具体原因。"""
+    checks = {}
+    for entry in entries:
+        key = entry["rule"]
+        if key in checks:
+            raise ValueError(f"{key} 重复判定")
+        if any(not isinstance(entry.get(k), str) or not entry[k].strip() for k in ("source", "reason")):
+            raise ValueError(f"{key} 缺核查来源或判定依据")
+        checks[key] = entry["status"]
+    if checks.keys() != RISK.keys():
+        raise ValueError("完整核查须逐条列出全部规则，未判定项填写 SKIP")
+    return dict(earnings(checks), entries=entries)
+
+
 def evaluate(data):
     cutoff = date.fromisoformat(data["as_of"])
     end = data["end_year"]
@@ -109,12 +215,42 @@ def evaluate(data):
             if not date(r["year"], 12, 31) <= date.fromisoformat(r["available"]) <= cutoff:
                 raise ValueError("年报可得日不在有效范围")
         row = dict(code=code, quality=quality(company["type"], company["years"], end))
+        if "funnel_valuation" in company and "funnel" not in company:
+            raise ValueError("估值复算需要五项精选")
+        if "funnel_roe" in company and "funnel" not in company:
+            raise ValueError("funnel_roe 必须与五项精选一起提供")
         if "funnel" in company:
             if company["type"] in FINANCIAL:
                 raise ValueError("金融业不能套用通用五项精选")
-            row["funnel"] = funnel(company["funnel"])
-        if "earnings" in company:
+            checks = company["funnel"]
+            if "funnel_roe" in company:
+                checks = list(checks)
+                if len(checks) != 5 or checks[1] != "UNKNOWN":
+                    raise ValueError("复算 ROE 时请保留五项并将第二项设为 UNKNOWN")
+                checks[1] = row["roe_check"] = funnel_roe(company["funnel_roe"])
+            if "funnel_valuation" in company:
+                checks = list(checks)
+                if len(checks) != 5 or checks[0] != "UNKNOWN":
+                    raise ValueError("复算估值时请保留五项并将第一项设为 UNKNOWN")
+                row["valuation_check"] = funnel_valuation(company["funnel_valuation"], end)
+                checks[0] = row["valuation_check"]["status"]
+            row["funnel"] = funnel(checks)
+        if "bottlenecks" in company:
+            row["bottlenecks"] = {name: bottleneck(states)
+                                  for name, states in company["bottlenecks"].items()}
+        if "scorecard" in company:
+            if "earnings" in company:
+                raise ValueError("不得同时提交简表与逐条核查表")
+            row["earnings"] = scorecard(company["scorecard"])
+        elif "earnings" in company:
             row["earnings"] = earnings(company["earnings"])
+        if "allowances" in company:
+            comparison = allowance_check(code, company["allowances"], end, cutoff)
+            row["allowance_check"] = comparison
+            if "scorecard" in company:
+                entry = next(item for item in company["scorecard"] if item["rule"] == "3.5")
+                if entry["status"] not in ("SKIP", comparison["status"]):
+                    raise ValueError("3.5 判定和应收账款准备率复算不符")
         result.append(row)
     if not result:
         raise ValueError("候选池为空")

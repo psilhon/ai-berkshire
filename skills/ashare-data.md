@@ -149,6 +149,8 @@ python3 tools/ashare_data.py signals <代码>
 
 ## 数据陷阱（转述数据前必读）
 
+历史估值用 `pe-band 代码 --years 5 --date YYYYMMDD --json`。窗口为（截止日减五年，截止日]，回报实际首末日、去重交易日数和交易日历差集，缺日查停牌或取数缺口。静态 PE、PE_TTM、PB 分别列原精度当前值、≤ 当前值的正值数和有效正值总数。末日缺值或非正则不排名。快照核对仅覆盖当天，不能验证历史序列。修订后同步检查下游表格、事实和摘要。
+
 1. **TOTAL_SHARE 是静态值**：东财财务主表的总股本字段是"当前股本"覆盖所有历史行，**禁止当历史股本用**；历史稀释/回购一律走 `equity-history`。
 2. **valuation 用同日股本复算市值**，核对股本来源另走 `python3 tools/financial_rigor.py verify-market-cap` + `equity-history` 的最新总股本。
 3. **零依赖层无日K/OHLC 价格序列**：`kline` 命令（Tushare daily+adj_factor，前复权）已补此缺口但需 `TUSHARE_TOKEN`（Tier 0）；**无 token 时仓库不提供内建脚本**，需自行取数（如 `pip install akshare` 走腾讯源）——原 `tools/akshare_data.py` 因依赖未安装、零测试、从未被实际调用，已于 v3.10.13 移除（裁定见 `docs/adr/0001` 的 2026-09-04 修订）。历史价格分析的复权口径规则见 `skills/financial-data.md`「股价与复权」。
@@ -177,12 +179,12 @@ python3 tools/ashare_data.py signals <代码>
 
 | 层级 | 数据源 | 性质 | 命令数 | 使用规则 |
 |:--:|------|------|:--:|------|
-| **Tier 0** | Tushare Pro（付费） | 独立结构化，可审计可冻结 | 47 | **最高优先级**。与任何其他源冲突时以 Tushare 为准。用于三大报表、PE分位、资金面、龙虎榜、券商研报、高管增持、质押等 |
+| **Tier 0** | Tushare Pro（付费） | 独立结构化，可审计可冻结 | 47 | **最高优先级**。按下述可比字段规则处理冲突。用于三大报表、PE分位、资金面、龙虎榜、券商研报、高管增持、质押等 |
 | **Tier 1** | 腾讯行情 + 东方财富（免费） | 基础层，零 token 依赖 | 10 | 实时行情、核心财务摘要、估值指标、公告、市场信号。涨停生态/监管监控/异动池（打板三件套，L2 情绪与治理旁证）。价格双源验证（腾讯+新浪） |
 | **Tier 2** | WebSearch / WebFetch（免费） | 非结构化，不可冻结，有知识截止 | ∞ | 仅在 Tushare 和 Tier 1 无法覆盖时使用。行业定性信息、管理层公开信息、竞对动态 |
 | **Tier 3** | financial_rigor.py / report_audit.py（内部） | 确定性计算/审计 | 8+3 | Decimal 精确验算、三情景建模、报告质量门 |
 
-**冲突解决**：Tier 0(Tushare) > Tier 1(东财/腾讯) > Tier 2(WebSearch)。价格类的 CONFLICT 自动以 Tushare 值覆盖；财务类（期间/单位/口径不一致）不自动覆盖，标注双源差异。
+**冲突解决**：Tier 0(Tushare) > Tier 1(东财/腾讯) > Tier 2(WebSearch)。同日同口径价格、市值冲突可按优先级取值。PB 和换手率须并列两值，复核权益分母、股份范围及精度后再裁决；财务类（期间/单位/口径不一致）不自动覆盖，标注双源差异。
 
 **Tushare 配置**：仅检查 `TUSHARE_TOKEN` 是否存在。不要在对话、命令参数、报告或仓库中粘贴 token。
 
@@ -190,6 +192,7 @@ python3 tools/ashare_data.py signals <代码>
 
 - 未配置 token 时输出 `NOT_CONFIGURED` 且不发起 Tushare 请求；主数据流程不受影响。
 - 已配置时，八个基础命令自动附加 Tushare 验证摘要：`MATCH`、`CONFLICT` 或 `INSUFFICIENT`。
+- 当主数据也来自 Tushare 时，行数仅供检查接口是否返回记录，验证状态为 `INSUFFICIENT`。持股比例与股东户数应另查同一报告期的原始披露，分清总股本、A 股与流通股分母。
 - 在 `quote`/`valuation` 等同主体、同交易日、同单位的市场结构化字段发生 `CONFLICT` 时，输出以 Tushare 值为有效值，逐项保留覆盖记录。
 - 财务、公告、重大事项、文本名称、市场信号及任何期间/单位不一致字段不适用覆盖，仍保留原始披露或主数据值。
 - 实时腾讯行情只与同一交易日已更新的 Tushare 日终数据比较；日期不同为 `INSUFFICIENT`。
@@ -205,13 +208,13 @@ python3 tools/ashare_data.py signals <代码>
 **资金面**：`money-flow` `top-list` `limit-list` `limit-price` `ths-hot`(零依赖 curl 优先，见子命令总览) `block-trade`
 **北向**：`north-hold` `hsgt-flow` `hsgt-top10`
 **行业**：`peers` `industry-pe` `sector-peers` `sector-flow` `index-val`
-**宏观/其他**：`macro` `research-visits` `broker-recommend` `analyst-reports` `disclosure-calendar` `news` `divident` `name-history` `suspend` `unblock` `cyq-chips` `margin` `holder-num`
+**宏观/其他**：`macro` `research-visits` `broker-recommend` `analyst-reports` `disclosure-calendar` `news` `dividend` `name-history` `suspend` `unblock` `cyq-chips` `margin` `holder-num`
 
 ## 独立价格第二源（新浪）
 
 `quote`/`valuation` 在腾讯行情之外，另取**新浪独立行情**（`hq.sinajs.cn`，不同发布主体、不同传播链）做价格双源核对：
 
-- 输出 `价格双源` 行：`MATCH`（偏差≤1%，价格达真独立双源）/ `CONFLICT`（两源冲突，两值并列）/ 新浪不可用（价格暂为单源）。
+- 输出 `价格双源` 行：`MATCH`（偏差≤1%，两个报价渠道一致）/ `CONFLICT`（两源冲突，两值并列）/ 新浪不可用（价格暂为单源）。
 - 这是真正的第二**行情链**（区别于 Tushare 交叉，也区别于东财 52 周），失败时静默降级为单源、从不打断主行情。
 - 价格双源只覆盖现价；PE/PB/市值仍以腾讯为主、Tushare 交叉，不因价格双源自动升级为逐字段双源。
 
@@ -299,3 +302,11 @@ python3 tools/ashare_data.py signals <代码>
 > 移交前按通用流程执行 `self-check`，同时人工复核以上声明。
 
 **实证检查**　三张主表的 --years 按已披露的合并年报期取数，逐条检查缺期提示。资金单位分别为 money-flow 万元、hsgt-top10 成交额元、sector-flow 同花顺亿元和东财元；文本统一转亿元。行业榜只比较同一分类体系。
+
+分红按 div_proc 区分预案、通过与实施。使用 cash_div_tax、ex_date、pay_date，空值留缺。计算过去一年现金分红时按实施事件去重，注明以派息日还是除权日为界。
+
+peers 输出申万成员与当前上市名单交集。industry-pe 仅并列同日个股静态及滚动 PE 与指数序列；行业历史分位不能解释为同日个股横截面排名。
+
+**龙虎榜**　`top-list --date YYYYMMDD` 默认仅示前二十条，指定 `--code 六位代码` 可筛选该日全部返回记录。[Tushare top_list](https://tushare.pro/document/2?doc_id=106) 的 net_amount 单位为元，命令除以一万显示万元。多事由分别核对，保留交易窗口。
+
+市净率和换手率有分歧时保留两方数值、日期、展示精度及相对偏差的基准。核查归母权益、股本变动和可交易股数。分母仍无法对齐时标记待核，不用较有利的指标下结论。

@@ -67,6 +67,13 @@ class AuditTests(unittest.TestCase):
         report = json.loads((self.root / "evidence/audit/audit-result.json").read_text())
         self.assertTrue(any(item["code"] == "calculation_not_replayed" for item in report["errors"]))
 
+    def test_replay_negative_leading_expression(self):
+        request = {"calculation_id": "flow.sign", "operation": "calc",
+                   "args": {"expr": "-1.25*2.5"}}
+        self.assertTrue(audit_module._replay_calculation_requests([request]))
+        self.assertEqual(request["expected"]["returncode"], 0)
+        self.assertTrue(request["expected"]["replayed"])
+
     def test_replay_expands_multi_value_financial_rigor_arguments(self):
         calculations = [{
             "calculation_id": "calculation.three-scenario",

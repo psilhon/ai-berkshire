@@ -105,13 +105,13 @@ class TestVerificationCore(unittest.TestCase):
 
     def test_market_conflict_uses_tushare_as_effective_value(self):
         conflict = compare_decimal(
-            "pb", "0.87", "0.8468",
+            "close", "0.87", "0.8468",
             primary_source="tencent",
             verification_source="tushare.daily_basic",
             primary_period="20260717",
             verification_period="20260717",
-            primary_unit="multiple",
-            verification_unit="multiple",
+            primary_unit="CNY",
+            verification_unit="CNY",
         )
 
         result = apply_market_precedence("valuation", {
@@ -123,6 +123,18 @@ class TestVerificationCore(unittest.TestCase):
         self.assertEqual(field["effective_source"], "tushare.daily_basic")
         self.assertTrue(field["precedence_applied"])
         self.assertEqual(conflict["primary_value"], "0.87")
+
+    def test_ratios_do_not_override_unverified_denominators(self):
+        for name, unit in [("pb", "multiple"), ("turnover_rate", "percent")]:
+            field = compare_decimal(name, "0.87", "0.8468", primary_source="tencent",
+                                    verification_source="tushare.daily_basic",
+                                    primary_period="20260717", verification_period="20260717",
+                                    primary_unit=unit, verification_unit=unit)
+            for command in ("quote", "valuation"):
+                resolved = apply_market_precedence(command, {"fields": [field]})["fields"][0]
+                self.assertEqual(resolved["status"], "CONFLICT")
+                self.assertEqual(resolved["effective_source"], "tencent")
+                self.assertFalse(resolved["precedence_applied"])
 
     def test_financial_or_noncomparable_conflict_keeps_primary_effective_value(self):
         financial = compare_decimal(
@@ -356,10 +368,21 @@ class TestCommandVerification(unittest.TestCase):
             field = next(
                 f for f in result["fields"] if f["field"] == f"{api}:row_count"
             )
-            self.assertEqual(field["status"], "MATCH")
+            self.assertEqual(field["status"], "INSUFFICIENT")
+            self.assertEqual(result["status"], "INSUFFICIENT")
+            self.assertEqual(field["error_type"], "single_source")
+            self.assertIsNone(field["verification_value"])
             self.assertEqual(field["primary_value"], "2")
             # ts_code was passed (not treated as a search / market command)
             self.assertEqual(client.calls[0][0], api)
+
+    def test_empty_same_provider_is_not_a_match(self):
+        client = FakeTushareClient({"hk_hold": _ok("tushare.hk_hold", [])})
+        result = verify_command("north-hold", "600036", [], client=client)
+        self.assertEqual(result["status"], "INSUFFICIENT")
+        self.assertEqual(result["fields"][0]["primary_value"], "0")
+        self.assertTrue(result["endpoints"][0]["ok"])
+        self.assertIn("单源", result["warnings"][0])
 
     def test_partial_endpoint_failure_keeps_successful_financial_fields(self):
         client = FakeTushareClient({

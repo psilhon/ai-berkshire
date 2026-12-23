@@ -217,3 +217,13 @@ python3 tools/research_dashboard.py --manifest local/reviews/manifest.json \
 置信度选低、中、高。归因日期不得早于观察日期，晚于截止日的归因不会展示。工具核对计划版本、条目、实际值并拒绝重复归因。实际值更正后需要重新核验。人工归因不会更改得分，也不会把观点自动标为已修正。
 
 看板可离线打开，按公司、代码或指标查找明细并展开归因。区间外、漏报和误报自动标出，连续预测误差由研究者结合情境判断。筛选只影响明细行。各组按原分母显示误差、达标率、估值覆盖率、风险命中率与召回率、观点修正天数和超额收益，空样本显示横线。不要把不同来源或不同指标组的百分比再平均。看板及明细含研究内容，只留在本地。
+
+## 价格收益复算
+
+research-plan/v2 相对收益观察项的 benchmark 必须与登记代码一致，旧观察若未填代码将列为口径不匹配，核对后按版本录入。basis 的 unit 用 %、comparison 用 level，scope 明示两端未复权收盘、不含分红和费用。
+
+在观察项内附 price_quotes 对象，键与 sources 的渠道名逐一相同。每个渠道给出四条形如 `{"code":"EX","day":"2026-05-06","close":"10.00"}` 的记录，覆盖 company 和 benchmark 在 start 和 due 两个交易日的价格。跨渠道收盘价允许绝对差 0.005，逐渠道复算 actual 和 benchmark_pct 的容差分别为 0.005 个百分点。手工录入或全收益口径不附此对象，须另存核验底稿。多个报价渠道可能依赖同一交易所，复算只验证算术与一致性。
+
+自定义运行目录可用 `python3 scripts/review.py --local LOCAL track --company CODE --run-root RUN_ROOT` 核对已交付基线。使用位于 LOCAL 内的真实路径。自定义目录位于常规 Company 层级之外时，增量页写入 `LOCAL/reports/changes/`。
+
+验收本轮真实总结时，在独立检出目录执行 `BERKSHIRE_SMOKE_RUN="/本次运行的绝对目录" bash scripts/check.sh`。测试将校验登记摘要、单元数量、公司信息和 HTML 结构。指定目录缺少已登记总结时测试失败。

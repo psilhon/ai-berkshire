@@ -266,6 +266,32 @@ def check_report(skill: dict, report: Path, *, na: bool = False):
     return warnings
 
 
+def check_audit_facts(skill_id, facts, sources, manifest):
+    """在需要整轮审计时，提前拦截无事实、来源悬空和跨单元覆盖。"""
+    if not facts:
+        fail("整轮审计要求每个报告单元提交 --extra-evidence 与 --extra-sources，不能留空")
+    for rows, ledger, key in ((sources, "sources", "source_id"), (facts, "facts", "fact_id")):
+        owners = {row[key]: row.get("skill_id") for row in manifest.get(ledger, []) if key in row}
+        seen = set()
+        for row in rows:
+            identifier = row.get(key) if isinstance(row, dict) else None
+            if not isinstance(identifier, str) or not identifier.strip() or identifier in seen:
+                fail(f"审计证据 {key} 缺失或重复")
+            seen.add(identifier)
+            if (row.get("skill_id", skill_id) != skill_id or
+                    (identifier in owners and owners[identifier] != skill_id)):
+                fail(f"禁止跨单元覆盖证据 {identifier}，请另设编号")
+    known = {s["source_id"] for s in sources}
+    known.update(s["source_id"] for s in manifest.get("sources", []) if s.get("source_id"))
+    for fact in facts:
+        refs = fact.get("source_ids")
+        if (not isinstance(refs, list) or not refs or
+                not all(isinstance(ref, str) and ref in known for ref in refs)):
+            fail(f"{fact['fact_id']} 缺少已登记来源，请检查 --extra-sources")
+        if not fact.get("field") or fact.get("value") is None or not str(fact["value"]).strip():
+            fail(f"{fact['fact_id']} 缺少字段名或事实值")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-root", required=True)
@@ -282,6 +308,8 @@ def main() -> int:
     ap.add_argument("--status", default="PASS",
                     choices=["PASS", "PASS_WITH_LIMITATIONS", "NOT_APPLICABLE", "FAIL"])
     ap.add_argument("--extra-evidence", help="JSON 文件，内容为 fact_updates 数组")
+    ap.add_argument("--for-audit", action="store_true",
+                    help="为整轮审计预检报告单元的事实、来源引用及归属")
     ap.add_argument("--extra-sources", help="JSON 文件，内容为 source_records 数组")
     ap.add_argument("--extra-calculations",
                     help="JSON 文件，内容为 calculation_requests 数组（真实验算参数）")
@@ -380,6 +408,8 @@ def main() -> int:
              f"{PLACEHOLDER} 地板并被 Gate 拒收整包。请同时提供两者。")
 
     is_na = args.status == "NOT_APPLICABLE"
+    if args.for_audit and args.status in ("PASS", "PASS_WITH_LIMITATIONS"):
+        check_audit_facts(args.skill_id, extra_facts, extra_sources, load_json(run_root / MANIFEST_REL))
     if is_na or args.status == "FAIL":
         # 负向验收 / 失败上报：Gate 对这两类单元**跳过 evidence_rules**（负向验收事实
         # 不适用；失败单元没有交付义务），而 ingest-result 对 FAIL 同样会摄入账本——

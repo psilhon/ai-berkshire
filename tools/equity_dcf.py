@@ -46,6 +46,8 @@ def die(msg):
 def reverse_dcf(price, shares, net_debt, wacc, g, interim_fcf, steady_margins, base_revenue=None):
     if not (wacc > g):
         die("reverse_dcf: 需要 wacc > g")
+    if base_revenue is not None and not (math.isfinite(base_revenue) and base_revenue > 0):
+        die("reverse_dcf: base_revenue 必须为正")
     for m in steady_margins:
         if not (m > 0):
             die("reverse_dcf: steady_margins 必须为正")
@@ -59,9 +61,12 @@ def reverse_dcf(price, shares, net_debt, wacc, g, interim_fcf, steady_margins, b
     rows = []
     for m in steady_margins:
         rev_required = fcf_required / m
-        cagr = (rev_required / base_revenue) ** (1.0 / n) - 1.0 if base_revenue else None
+        # Gordon 终值位于第 n 年末，分子是第 n+1 年现金流。
+        cagr = None
+        if base_revenue and rev_required > 0:
+            cagr = (rev_required / base_revenue) ** (1.0 / (n + 1)) - 1.0
         rows.append({"margin": m, "revenue_required": rev_required, "implied_cagr": cagr})
-    return {"ev": ev, "pv_interim": pv_interim, "fcf_required": fcf_required, "rows": rows}
+    return {"required_year": n + 1, "ev": ev, "pv_interim": pv_interim, "fcf_required": fcf_required, "rows": rows}
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +115,8 @@ def run_scenarios(scenarios, wacc, terminal_g, net_debt, shares):
     for sc in scenarios:
         fcf = sc.get("fcf")
         if not fcf and ("revenue" in sc and "fcf_margin" in sc):
+            if len(sc["revenue"]) != len(sc["fcf_margin"]):
+                die("scenario 营收和 FCF 利润率年数不符")
             fcf = [r * m for r, m in zip(sc["revenue"], sc["fcf_margin"])]
         if not fcf:
             die("scenario 缺 fcf 或 revenue+fcf_margin")
@@ -124,6 +131,8 @@ def run_scenarios(scenarios, wacc, terminal_g, net_debt, shares):
             dilution=sc.get("annual_dilution", 0.0),
         )
         p = sc.get("prob", 0.0)
+        if type(p) not in (int, float) or not 0 <= p <= 1:
+            die("scenario 概率必须在 0 至 1 之间")
         probs += p
         weighted += p * r["per_share"]
         details.append({"name": sc.get("name", "?"), "prob": p, "per_share": r["per_share"]})

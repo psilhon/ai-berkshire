@@ -16,3 +16,5 @@ review-cadence: per-release
 按 `docs/research-review.md` 核对计划和证据。查待办按截止日列出待修正、待核证、到期未录。查表现分别列出事前、回溯及未标注样本和有效分母。看板返回本地路径。无计划时可按 `skills/thesis-tracker.md` 起草，等待人工确认后才能登记。禁止自动确认误判归因或把回溯材料改写为事前判断。
 
 **实证检查**　事前样本须满足计划日 ≤ 登记日 ≤ 复盘截止日且登记日早于首次到期日。事后录入单列，未到期保持 pending，禁止计入命中率。
+
+**核验步骤**　新版相对收益观察须回填原 benchmark，错配或缺失计 basis_mismatch。价格收益按 docs/research-review.md 提供 price_quotes 复算；不提供四个端点时只属人工录值，不能声称复算通过。

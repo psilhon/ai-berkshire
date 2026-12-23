@@ -7,6 +7,8 @@
 3. 结构完整性：8 个标准章节锚点齐全、报头/导航/印章/返回顶部/免责声明在场、标签配平。
 4. 忠实性：markdown 原文（表格/列表/代码块/引用）被正确转换，stash 占位符不泄漏。
 """
+import json
+import os
 import re
 import sys
 import unittest
@@ -177,6 +179,14 @@ class HtmlRendererTest(unittest.TestCase):
         # 安全链接应保留
         self.assertIn('href="https://example.com/page"', html)
 
+    def test_formal_report_index_can_be_opened_offline(self):
+        for path in ("01-数据与快筛/01-ashare-data.md", "04-论文与组合/13-thesis-tracker.md"):
+            self.assertIn(f'href="{path}"', html_module._inline(f"[{path}]({path})"))
+        for path in ("../01-ashare-data.md", "file:///tmp/01-ashare-data.md",
+                     "//other/01-ashare-data.md", "01-数据与快筛/01-ashare-data.html",
+                     "01-数据与快筛/../01-ashare-data.md"):
+            self.assertEqual(html_module._inline(f"[报告]({path})"), "报告")
+
     def test_metadata_is_escaped(self):
         html = self._render(
             company='<img src=x onerror="alert(1)">',
@@ -225,20 +235,37 @@ _REAL = (REPO / "local/company/600584.SH-长电科技/20260726-114034-8552ee"
          / "长电科技-全量分析-总结报告.md")
 
 
-@unittest.skipUnless(_REAL.is_file(), "本地无长电科技真实 run 总结，跳过冒烟")
+_SMOKE_ROOT = os.environ.get("BERKSHIRE_SMOKE_RUN")
+
+
+@unittest.skipUnless(_SMOKE_ROOT or _REAL.is_file(), "缺少真实运行，设置 BERKSHIRE_SMOKE_RUN 可指定运行目录")
 class RealSummarySmokeTest(unittest.TestCase):
     def test_real_summary_renders(self):
-        md = _REAL.read_text(encoding="utf-8")
+        if _SMOKE_ROOT:
+            from full_analysis_status import progress, progress_label, summary_issue
+            root = Path(_SMOKE_ROOT).resolve()
+            manifest = json.loads((root / "evidence/00-analysis-manifest.json").read_bytes())
+            record = manifest["delivery"]["summary"]
+            self.assertFalse(summary_issue(root, record))
+            md = (root / record["path"]).read_text(encoding="utf-8")
+            company, code = (manifest["company"][k] for k in ("name", "code"))
+            as_of = manifest["run"]["as_of"]
+            self.assertEqual(len(manifest["skills"]), 13)
+            status = progress_label(progress(root, manifest))
+            keys = [company, code, as_of]
+        else:
+            md = _REAL.read_text(encoding="utf-8")
+            company, code, as_of, status = "长电科技", "600584.SH", "2026-07-26", "APPROVED"
+            keys = ["388.71", "82.90", "1483"]
         html = html_module.build_summary_page(
-            md, company="长电科技", code="600584.SH", as_of="2026-07-26",
-            skill_count=13, status="APPROVED")
+            md, company=company, code=code, as_of=as_of, skill_count=13, status=status)
         self.assertGreater(len(html.encode()), 30000)
         self.assertNotIn("\x00", html)
         checker = _TagBalance()
         checker.feed(html)
         self.assertEqual(checker.errors, [])
         self.assertEqual(checker.stack, [])
-        for key in ["388.71", "82.90", "1483"]:
+        for key in keys:
             self.assertIn(key, html)
 
 

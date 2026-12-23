@@ -77,6 +77,10 @@ def parser() -> argparse.ArgumentParser:
     doc.add_argument("--json", action="store_true"); doc.add_argument("--strict", action="store_true")
     doc.add_argument("--write", action="store_true")
     # v3.4.2 fix（MEDIUM）：CHECKPOINT 可执行闭环
+    reconcile = sub.add_parser("reconcile-evidence", help="列出返工后未沿用的事实和计算，按编号归档")
+    reconcile.add_argument("--run-root", required=True)
+    reconcile.add_argument("--skills", nargs="+", required=True)
+    reconcile.add_argument("--withdraw", nargs="+", default=[])
     badj = sub.add_parser("budget-adjust", help="调高派发预算（budget 触顶 CHECKPOINT 用，只允许上调）")
     badj.add_argument("--run-root", required=True)
     badj.add_argument("--stop-dispatch-at", type=int, default=None, help="新的 stop_dispatch_at（仅上调）")
@@ -195,6 +199,10 @@ def main(argv=None) -> int:
         if args.command == "doctor":
             return doctor.run_and_render(root, Path(args.registry),
                                          as_json=args.json, write=args.write, strict=args.strict)
+        if args.command == "reconcile-evidence":
+            import rework_evidence
+            emit(rework_evidence.reconcile(root, args.skills, args.withdraw))
+            return 0
         if args.command == "budget-adjust":
             emit(runtime.budget_adjust(root, stop_dispatch_at=args.stop_dispatch_at,
                                        hard_max=args.hard_max, reason=args.reason)); return 0

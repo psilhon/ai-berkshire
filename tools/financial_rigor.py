@@ -893,7 +893,11 @@ def build_rigor_argv(operation, args, rigor_script=None):
             command.extend(str(item) for item in value)
         else:
             encoded = json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value)
-            command.extend([flag, encoded])
+            # argparse 可能把负号起始的复合表达式当作另一个选项。
+            if operation == "calc" and flag == "--expr" and encoded.startswith("-"):
+                command.append(f"{flag}={encoded}")
+            else:
+                command.extend([flag, encoded])
     return command
 
 

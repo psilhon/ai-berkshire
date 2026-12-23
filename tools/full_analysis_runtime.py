@@ -574,6 +574,13 @@ def _rework_locked(run_root: Path, work_unit_id: str, reason: str) -> dict:
             code=1,
         )
     base = accepted[-1]
+    # 返工期间旧报告和事件供追溯，不能沿用旧批准，也不能提前登记总结。
+    previous_summary = (manifest.get("delivery") or {}).get("summary")
+    entry["status"] = "PENDING"
+    manifest["run"].update(status="RUNNING", updated_at=now().isoformat())
+    if previous_summary:
+        manifest["delivery"]["summary"] = None
+    run_store.write_manifest(run_root, manifest)
     unit["reuse_attempt"] = base  # next-work 据此下发 reuse_base_attempt 指引
     unit["status"] = "PENDING"
     state.setdefault("rework_count", 0)
@@ -582,7 +589,7 @@ def _rework_locked(run_root: Path, work_unit_id: str, reason: str) -> dict:
     event(
         run_root, "rework_initiated",
         work_unit_id=work_unit_id, reason=reason,
-        base_attempt=base,
+        base_attempt=base, previous_summary=previous_summary,
     )
     return {
         "status": "REWORKED",

@@ -386,7 +386,10 @@ def _apply_market_effective_values(data, verification):
 
 def _print_precedence(verification):
     for field in verification.get("fields", []):
-        if field.get("precedence_applied"):
+        if field.get("field") in {"pb", "turnover_rate"} and field.get("status") == "CONFLICT":
+            print(f"  {field['field']} 待核：腾讯 {field['primary_value']}，"
+                  f"Tushare {field['verification_value']}（核对分母与显示精度，未裁决）")
+        elif field.get("precedence_applied"):
             print(
                 "  Tushare 覆盖: "
                 f"{field['field']} {field['primary_value']} -> "
@@ -492,8 +495,8 @@ def cmd_quote(code: str):
     print(f"  流通市值:   {d['float_cap']}亿")
     print(f"  腾讯 PE:    {d['pe']}")
     print(f"  同日 PE（静态 / TTM）: {d['pe_static']} / {d['pe_ttm']}（Tushare，None 表示缺失）")
-    print(f"  PB:         {d['pb']}")
-    print(f"  换手率:     {d['turnover_rate']}%")
+    print(f"  腾讯 PB:    {d['pb']}")
+    print(f"  腾讯换手率: {d['turnover_rate']}%")
     high_52w, low_52w = _fetch_52w(code)
     print(f"  52周最高:   {high_52w}")
     print(f"  52周最低:   {low_52w}")
@@ -531,7 +534,7 @@ def cmd_valuation(code: str):
     print(f"  流通市值:   {d['float_cap']}亿")
     print(f"  腾讯 PE:    {d['pe']}")
     print(f"  同日 PE（静态 / TTM）: {d['pe_static']} / {d['pe_ttm']}（Tushare，None 表示缺失）")
-    print(f"  PB:         {d['pb']}")
+    print(f"  腾讯 PB:    {d['pb']}")
     dv_yield = _tushare_dividend_yield(verification)
     if dv_yield is not None:
         print(
@@ -1202,7 +1205,7 @@ def cmd_limit_list(trade_date: str = None):
     return CommandOutcome(True)
 
 
-def cmd_top_list(trade_date: str = None):
+def cmd_top_list(trade_date: str = None, code: str = None):
     """龙虎榜 — Tushare top_list"""
     client = _get_tushare_client()
     if not client:
@@ -1215,13 +1218,22 @@ def cmd_top_list(trade_date: str = None):
         return CommandOutcome(False)
     print(f"{'='*60}")
     print(f"龙虎榜: {trade_date}")
-    print(f"数据来源: Tushare top_list，共 {len(r['data'])} 条")
+    rows = r["data"]
+    print(f"数据来源: Tushare top_list，共 {len(rows)} 条")
+    if code:
+        ts_code = normalize_code(code).secu_code
+        rows = [row for row in rows if row.get("ts_code") == ts_code]
+        print(f"  {ts_code} 在返回记录中匹配 {len(rows)} 条")
     print(f"{'='*60}\n")
-    for d in r["data"][:20]:
+    for d in rows if code else rows[:20]:
+        value = d.get("net_amount")
+        amount = "缺失" if value in (None, "") else f"{Decimal(str(value)) / 10000:.4f}万元"
         print(f"  {d.get('ts_code','?')}  {d.get('name','?')}  "
-              f"净买={d.get('net_amount','?')}万  涨跌幅={d.get('pct_change','?')}%")
-    if len(r["data"]) > 20:
-        print(f"  ... 共 {len(r['data'])} 条")
+              f"净买={amount}  涨跌幅={d.get('pct_change','?')}%  事由={d.get('reason') or '未提供'}")
+    if not code and len(rows) > 20:
+        print("  仅显示前 20 条，使用 --code 在全部返回记录中筛选")
+    if not r["data"]:
+        print("  当日无返回数据，无法判断是否上榜")
     return CommandOutcome(True)
 
 
@@ -1789,134 +1801,129 @@ def cmd_margin(code: str = None, trade_date: str = None):
     return CommandOutcome(True)
 
 
-def cmd_pe_band(code: str, years: int = 5, json_output: bool = False):
-    """历史 PE/PB 分位——Tushare daily_basic 全历史序列。"""
+def _band_stats(series):
+    import statistics
+
+    values = sorted(v for v in series if v is not None and v > 0)
+    n = len(values)
+    current = series[-1]
+    rankable = current is not None and current > 0
+    count = sum(v <= current for v in values) if rankable else None
+    stats = {
+        "n_days": n, "n_le": count, "excluded": len(series) - n,
+        "current": float(round(current, 2)) if current is not None else None,
+        "current_raw": str(current) if current is not None else None,
+        "current_pct": float(round(Decimal(count * 100) / n, 1)) if rankable else None,
+    }
+    if n:
+        stats.update(min=float(round(values[0], 2)), max=float(round(values[-1], 2)),
+                     p50=float(round(statistics.median(values), 2)))
+        for p in (10, 25, 75, 90):
+            stats[f"p{p}"] = float(round(values[n * p // 100], 2))
+    return stats
+
+
+def _band_date(value):
+    if len(value) != 8 or not value.isascii() or not value.isdigit():
+        raise ValueError(f"日期必须为 YYYYMMDD，收到 {value!r}")
+    return datetime.strptime(value, "%Y%m%d").date()
+
+
+def _pe_band(client, ts_code, years, cutoff):
+    """按 (截止日减 N 年, 截止日] 取数。闰日跨非闰年时锚定二月底。"""
+    from calendar import monthrange
+    from decimal import InvalidOperation
+
+    end = _band_date(cutoff)
+    year = end.year - years
+    start = end.replace(year=year, day=min(end.day, monthrange(year, end.month)[1])) + timedelta(days=1)
+    keys = ("pe", "pe_ttm", "pb")
+    by_date = {}
+    duplicates = 0
+    cursor = start
+    while cursor <= end:
+        # 分段限制单次返回规模，长窗口不依赖接口默认截断顺序。
+        last = min(cursor + timedelta(days=3650), end)
+        result = client.query(
+            "daily_basic", fields=API_FIELDS["daily_basic"],
+            params={"ts_code": ts_code, "start_date": cursor.strftime("%Y%m%d"),
+                    "end_date": last.strftime("%Y%m%d")},
+        )
+        if not result["ok"]:
+            raise ValueError(result.get("message", "daily_basic 查询失败"))
+        for row in result["data"]:
+            day = _band_date(str(row.get("trade_date", "")))
+            if not cursor <= day <= last:
+                continue
+            if row.get("ts_code", ts_code) != ts_code:
+                raise ValueError(f"{day} 证券代码不匹配")
+            values = []
+            for key in keys:
+                try:
+                    value = Decimal(str(row.get(key)))
+                except InvalidOperation:
+                    value = None
+                values.append(value if value is not None and value.is_finite() else None)
+            if day in by_date:
+                if by_date[day] != values:
+                    raise ValueError(f"{day} 重复交易日估值冲突")
+                duplicates += 1
+            by_date[day] = values
+        cursor = last + timedelta(days=1)
+    if not by_date:
+        raise ValueError(f"近 {years} 年无数据")
+    days = sorted(by_date)
+    return {
+        "years": years, "start_date": start.strftime("%Y%m%d"), "end_date": cutoff,
+        "first_trade_date": days[0].strftime("%Y%m%d"), "last_trade_date": days[-1].strftime("%Y%m%d"),
+        "unique_days": len(days), "duplicates": duplicates,
+        **{key: _band_stats([by_date[d][i] for d in days]) for i, key in enumerate(keys)},
+    }
+
+
+def cmd_pe_band(code: str, years: int = 5, json_output: bool = False, trade_date=None):
+    """按交易日去重，分别计算静态 PE、滚动 PE 和 PB 的历史分位。"""
     client = _get_tushare_client()
     if not client:
         return CommandOutcome(False)
-
     ts_code = normalize_code(code).secu_code
-
-    pe_result = client.query(
-        "daily_basic",
-        params={"ts_code": ts_code},
-        fields=API_FIELDS["daily_basic"],
-    )
-    if not pe_result["ok"]:
-        print(f"❌ Tushare daily_basic 查询失败: {pe_result.get('message', '未知')}")
-        return CommandOutcome(False)
-
-    rows = pe_result["data"]
-    cutoff_year = datetime.now().year - years
-    filtered = [
-        r for r in rows
-        if r.get("trade_date") and int(str(r["trade_date"])[:4]) >= cutoff_year
-    ]
-    if not filtered:
-        print(f"❌ 近 {years} 年无数据")
-        return CommandOutcome(False)
-
-    pe_vals = [float(r["pe"]) for r in filtered if r.get("pe") and float(r["pe"]) > 0]
-    pb_vals = [float(r["pb"]) for r in filtered if r.get("pb") and float(r["pb"]) > 0]
-    # Tushare daily_basic 默认按 trade_date 降序（最新在前）。为去除顺序依赖，
-    # 显式按 trade_date 升序排序，最新交易日取末尾一项。
-    filtered_sorted = sorted(filtered, key=lambda r: str(r.get("trade_date", "")))
-    latest = filtered_sorted[-1]
-    current_pe = float(latest.get("pe") or 0)
-    current_pb = float(latest.get("pb") or 0)
-
-    # Get Tencent quote for cross-verification
-    qq_code = _qq_code(code)
     try:
-        raw = _curl(f"https://qt.gtimg.cn/q={qq_code}")
-        qq_data = _parse_qq_quote(raw)
-    except Exception:
-        qq_data = {}
-
-    # Compute percentiles
-    import statistics
-    pe_stats, pb_stats = {}, {}
-    if pe_vals:
-        pe_sorted = sorted(pe_vals)
-        n = len(pe_sorted)
-        pe_stats = {
-            "n_days": n, "current": round(current_pe, 2),
-            "min": round(min(pe_vals), 2),
-            "p10": round(pe_sorted[int(n * 0.10)], 2),
-            "p25": round(pe_sorted[int(n * 0.25)], 2),
-            "p50": round(statistics.median(pe_vals), 2),
-            "p75": round(pe_sorted[int(n * 0.75)], 2),
-            "p90": round(pe_sorted[int(n * 0.90)], 2),
-            "max": round(max(pe_vals), 2),
-            "current_pct": round(sum(1 for v in pe_vals if v <= current_pe) / n * 100, 1),
-        }
-    if pb_vals:
-        pb_sorted = sorted(pb_vals)
-        n = len(pb_sorted)
-        pb_stats = {
-            "n_days": n, "current": round(current_pb, 2),
-            "min": round(min(pb_vals), 2),
-            "p10": round(pb_sorted[int(n * 0.10)], 2),
-            "p25": round(pb_sorted[int(n * 0.25)], 2),
-            "p50": round(statistics.median(pb_vals), 2),
-            "p75": round(pb_sorted[int(n * 0.75)], 2),
-            "p90": round(pb_sorted[int(n * 0.90)], 2),
-            "max": round(max(pb_vals), 2),
-            "current_pct": round(sum(1 for v in pb_vals if v <= current_pb) / n * 100, 1),
-        }
-
+        band = _pe_band(client, ts_code, years, trade_date if trade_date is not None else _cn_today())
+    except ValueError as exc:
+        print(f"❌ Tushare daily_basic 分位计算失败 {exc}")
+        return CommandOutcome(False)
     if json_output:
         print(json.dumps({
             "status": "ok", "code": code, "ts_code": ts_code,
-            "source": "Tushare daily_basic",
-            "years": years,
-            "pe": pe_stats, "pb": pb_stats,
+            "source": "Tushare daily_basic", **band,
         }, indent=2, ensure_ascii=False))
-        return CommandOutcome(True)
+        return CommandOutcome(True, data=band)
 
-    display_name = qq_data.get("name", code) if qq_data else code
-    print("=" * 60)
-    print(f"历史 PE/PB 分位: {display_name} ({ts_code})")
-    print(f"数据来源: Tushare daily_basic，近 {years} 年")
-    print("=" * 60)
+    print(f"{ts_code} 近 {years} 年历史分位（Tushare daily_basic 单源）")
+    print(f"窗口 {band['start_date']}–{band['end_date']}，实际 {band['first_trade_date']}–{band['last_trade_date']}，"
+          f"交易日 {band['unique_days']}，剔除重复 {band['duplicates']}")
+    for key, label in (("pe", "静态 PE"), ("pe_ttm", "滚动 PE_TTM"), ("pb", "PB")):
+        stats = band[key]
+        pct = stats["current_pct"]
+        print(f"{label} 当前 {stats['current_raw']}，有效正值 {stats['n_days']}，排除 {stats['excluded']}")
+        if pct is None:
+            print("  最新交易日缺值或非正，无法排名")
+        else:
+            print(f"  ≤ 当前值 {stats['n_le']}/{stats['n_days']}，当前分位 {pct}%")
+        if stats["n_days"]:
+            print("  " + "  ".join(f"{k} {stats[k]}" for k in ("min", "p10", "p25", "p50", "p75", "p90", "max")))
 
-    if pe_stats:
-        level = "历史低位" if pe_stats["current_pct"] < 25 else ("历史中位偏低" if pe_stats["current_pct"] < 50 else ("历史中位偏高" if pe_stats["current_pct"] < 75 else "历史高位"))
-        print(f"\n  PE 分位分析（{pe_stats['n_days']} 个交易日）:")
-        print(f"    当前 PE:        {pe_stats['current']}")
-        print(f"    最小值:         {pe_stats['min']}")
-        print(f"    P10:            {pe_stats['p10']}")
-        print(f"    P25:            {pe_stats['p25']}")
-        print(f"    中位数:         {pe_stats['p50']}")
-        print(f"    P75:            {pe_stats['p75']}")
-        print(f"    P90:            {pe_stats['p90']}")
-        print(f"    最大值:         {pe_stats['max']}")
-        print(f"    当前分位:       {pe_stats['current_pct']}%（{level}）")
-    else:
-        print("\n  PE: 无有效数据（可能亏损）")
-
-    if pb_stats:
-        level = "破净/极端低位" if pb_stats["current_pct"] < 10 else ("历史低位" if pb_stats["current_pct"] < 25 else ("历史中位偏低" if pb_stats["current_pct"] < 50 else ("历史中位偏高" if pb_stats["current_pct"] < 75 else "历史高位")))
-        print(f"\n  PB 分位分析（{pb_stats['n_days']} 个交易日）:")
-        print(f"    当前 PB:        {pb_stats['current']}")
-        print(f"    最小值:         {pb_stats['min']}")
-        print(f"    P10:            {pb_stats['p10']}")
-        print(f"    P25:            {pb_stats['p25']}")
-        print(f"    中位数:         {pb_stats['p50']}")
-        print(f"    P75:            {pb_stats['p75']}")
-        print(f"    P90:            {pb_stats['p90']}")
-        print(f"    最大值:         {pb_stats['max']}")
-        print(f"    当前分位:       {pb_stats['current_pct']}%（{level}）")
-    else:
-        print("\n  PB: 无有效数据")
-
-    verification = _safe_verification("pe-band", code, {
-        "current_pe_qq": qq_data.get("pe"),
-        "current_pb_qq": qq_data.get("pb"),
-        "quote_date": qq_data.get("quote_time", ""),
-    })
-    _print_verification(verification)
-    return CommandOutcome(True)
+    if trade_date is None:
+        try:
+            quote = _parse_qq_quote(_curl(f"https://qt.gtimg.cn/q={_qq_code(code)}"))
+        except Exception:
+            quote = {}
+        print("腾讯快照仅对照当日滚动 PE 与 PB，不验证历史分位")
+        _print_verification(_safe_verification("pe-band", code, {
+            "current_pe_qq": quote.get("pe"), "current_pb_qq": quote.get("pb"),
+            "quote_date": quote.get("quote_time", ""),
+        }))
+    return CommandOutcome(True, data=band)
 
 
 def cmd_research_visits(code: str, limit: int = 20):
@@ -2017,7 +2024,8 @@ def cmd_insider_trades(code: str, limit: int = 20):
         # Summary statistics
         buy_count = sum(1 for t in trades if str(t.get("in_de") or "").upper() in ("IN", "增持", "1"))
         sell_count = sum(1 for t in trades if str(t.get("in_de") or "").upper() in ("DE", "减持", "2"))
-        print(f"\n  汇总: 增持 {buy_count} 笔，减持 {sell_count} 笔")
+        print(f"\n  全部股东记录: 增持 {buy_count} 笔，减持 {sell_count} 笔")
+        print("  含机构与席位，不能作为高管交易统计。须按姓名、职务与公告另核。")
         print()
 
         for i, t in enumerate(trades):
@@ -2212,23 +2220,26 @@ def cmd_dividend_history(code: str):
     if not divs:
         print("\n  无分红记录。")
     else:
-        print(f"\n  {'报告期':<12s} {'现金分红':>10s} {'送股':>8s} {'股权登记日':<12s} {'除权日':<12s}")
-        print(f"  {'-'*12} {'-'*10} {'-'*8} {'-'*12} {'-'*12}")
-        total_cash = 0
-        for d in divs[:20]:
-            end_date = str(d.get("end_date") or "-")[:10]
-            cash = float(d.get("cash_div") or 0)
-            stk = float(d.get("stk_div") or 0)
-            record = str(d.get("record_date") or "-")[:10]
-            ex_div = str(d.get("ex_div_date") or "-")[:10]
-            total_cash += cash
-            print(f"  {end_date:<12s} {cash:>8.2f}元 {stk:>6.1f}股 {record:<12s} {ex_div:<12s}")
-
+        print("  报告期       进度    税前现金(元/股)  送股(股/股)  登记日    除权日    派息日")
+        today = datetime.now().strftime("%Y%m%d")
+        years = set()
+        for n, row in enumerate(divs):
+            period = str(row.get("end_date") or "-")
+            stage = row.get("div_proc") or "-"
+            cash = row.get("cash_div_tax")
+            ex = str(row.get("ex_date") or "-")
+            if (stage == "实施" and ex.isdigit() and len(ex) == 8 and ex <= today
+                    and period.isdigit() and len(period) == 8 and cash not in (None, "")
+                    and Decimal(str(cash)) > 0):
+                years.add(period[:4])
+            if n < 20:
+                amount = "缺失" if cash in (None, "") else str(cash)
+                stock = row.get("stk_div")
+                print(f"  {period}  {stage}  {amount}  {stock if stock is not None else '-'}"
+                      f"  {row.get('record_date') or '-'}  {ex}  {row.get('pay_date') or '-'}")
         if len(divs) > 20:
             print(f"  ... 共 {len(divs)} 条，仅显示最近 20 条")
-        # Dividend stats
-        years_with_div = len(set(str(d.get("end_date", ""))[:4] for d in divs if float(d.get("cash_div") or 0) > 0))
-        print(f"\n  有现金分红年度: {years_with_div}")
+        print(f"  有现金分红的报告年度（已实施且已除权）：{len(years)}")
 
     verification = _safe_verification("dividend", code, divs)
     _print_verification(verification)
@@ -2297,7 +2308,7 @@ def cmd_industry_pe(code: str, json_output: bool = False):
     # 1. Get stock industry
     r = client.query("stock_basic", params={"ts_code": ts_code},
                      fields=("ts_code", "name", "industry"))
-    if not r["ok"]:
+    if not r["ok"] or not r.get("data"):
         print(f"❌ 无法获取行业分类: {r.get('message', '未知')}")
         return CommandOutcome(False)
 
@@ -2320,7 +2331,7 @@ def cmd_industry_pe(code: str, json_output: bool = False):
         print(f"❌ sw_daily 查询失败: {r.get('message', '未知')}")
         return CommandOutcome(False)
 
-    rows = r["data"]
+    rows = [row for row in r["data"] if row.get("ts_code") == sw_code and row.get("trade_date")]
     pe_vals = [float(row["pe"]) for row in rows if row.get("pe") and float(row["pe"]) > 0]
     pb_vals = [float(row["pb"]) for row in rows if row.get("pb") and float(row["pb"]) > 0]
 
@@ -2332,18 +2343,22 @@ def cmd_industry_pe(code: str, json_output: bool = False):
     pe_sorted = sorted(pe_vals)
     pb_sorted = sorted(pb_vals) if pb_vals else []
     latest = max(rows, key=lambda x: str(x.get("trade_date", "")))
-    ind_pe = float(latest.get("pe", 0))
-    ind_pb = float(latest.get("pb", 0))
+    day = latest.get("trade_date")
+    ind_pe = float(latest.get("pe") or 0)
+    ind_pb = float(latest.get("pb") or 0)
+    if not day or ind_pe <= 0:
+        print("最新行业 PE 缺失或非正，暂停比较")
+        return CommandOutcome(False)
     n_pe = len(pe_sorted)
-
-    # 4. Get individual stock PE/PB for comparison
-    r2 = client.query("daily_basic", params={"ts_code": ts_code},
-                      fields=("ts_code", "trade_date", "pe", "pb"))
-    stock_pe = stock_pb = None
-    if r2["ok"] and r2["data"]:
-        latest_stock = max(r2["data"], key=lambda x: str(x.get("trade_date", "")))
-        stock_pe = float(latest_stock.get("pe") or 0)
-        stock_pb = float(latest_stock.get("pb") or 0)
+    r2 = client.query("daily_basic", params={"ts_code": ts_code, "trade_date": day},
+                      fields=("ts_code", "trade_date", "pe", "pe_ttm", "pb"))
+    matched = [r for r in (r2.get("data") or []) if r.get("ts_code") == ts_code
+               and r.get("trade_date") == day]
+    stock_comparison = {}
+    if r2.get("ok") and len(matched) == 1:
+        row = matched[0]
+        stock_comparison = {"pe_static": row.get("pe"), "pe_ttm": row.get("pe_ttm"),
+                            "stock_pb": row.get("pb")}
 
     # Build result
     pe_stats = {
@@ -2357,7 +2372,7 @@ def cmd_industry_pe(code: str, json_output: bool = False):
         "n_days": n_pe,
     }
     pb_stats = {}
-    if pb_sorted:
+    if pb_sorted and ind_pb > 0:
         n_pb = len(pb_sorted)
         pb_stats = {
             "current": round(ind_pb, 2), "min": round(min(pb_vals), 2), "max": round(max(pb_vals), 2),
@@ -2370,24 +2385,14 @@ def cmd_industry_pe(code: str, json_output: bool = False):
             "n_days": n_pb,
         }
 
-    stock_comparison = {}
-    if stock_pe and stock_pe > 0:
-        stock_comparison["stock_pe"] = round(stock_pe, 2)
-        stock_comparison["stock_vs_ind_pe"] = f"{'高于' if stock_pe > ind_pe else '低于'}行业均值{abs(round((stock_pe/ind_pe-1)*100,1))}%"
-        stock_comparison["stock_pe_vs_ind_pct"] = round(sum(1 for v in pe_vals if v <= stock_pe) / n_pe * 100, 1)
-    if stock_pb and stock_pb > 0:
-        stock_comparison["stock_pb"] = round(stock_pb, 2)
-        stock_comparison["stock_vs_ind_pb"] = f"{'高于' if stock_pb > ind_pb else '低于'}行业均值{abs(round((stock_pb/ind_pb-1)*100,1))}%"
-        if pb_sorted:
-            stock_comparison["stock_pb_vs_ind_pct"] = round(sum(1 for v in pb_vals if v <= stock_pb) / len(pb_vals) * 100, 1)
-
+    note = "行业估值分母和聚合方式未核实，单源并列，不能判断折溢价"
     if json_output:
         print(json.dumps({
             "status": "ok", "code": code, "ts_code": ts_code,
             "industry": industry, "sw_code": sw_code,
             "source": "Tushare sw_daily + index_classify",
             "industry_pe": pe_stats, "industry_pb": pb_stats,
-            "stock_vs_industry": stock_comparison,
+            "stock_vs_industry": stock_comparison, "trade_date": day, "limitation": note,
         }, indent=2, ensure_ascii=False))
         return CommandOutcome(True)
 
@@ -2410,17 +2415,12 @@ def cmd_industry_pe(code: str, json_output: bool = False):
         print(f"    中位数:       {pb_stats['p50']}")
         print(f"    当前分位:     {pb_stats['current_pct']}%")
 
+    print(f"  交易日：{day}。{note}")
     if stock_comparison:
-        print(f"\n  个股 vs 行业:")
-        if "stock_pe" in stock_comparison:
-            print(f"    个股 PE:      {stock_comparison['stock_pe']} — {stock_comparison['stock_vs_ind_pe']}")
-        if "stock_pb" in stock_comparison:
-            print(f"    个股 PB:      {stock_comparison['stock_pb']} — {stock_comparison['stock_vs_ind_pb']}")
-
-    verification = _safe_verification("industry-pe", code, {
-        "industry": industry, "sw_code": sw_code,
-    })
-    _print_verification(verification)
+        print(f"  同日个股 静态 PE / TTM PE / PB：{stock_comparison['pe_static']} / "
+              f"{stock_comparison['pe_ttm']} / {stock_comparison['stock_pb']}")
+    else:
+        print("  无唯一的同日个股记录")
     return CommandOutcome(True)
 
 
@@ -3317,18 +3317,29 @@ def cmd_peers(code: str, level: str = "l3"):
     level_name = {"l1": l1, "l2": l2, "l3": l3}[level]
     ind_code = info.get(code_key)
 
+    if not ind_code:
+        print("缺申万行业代码，停止扩池")
+        return CommandOutcome(False)
     r2 = client.query(
         "index_member_all", params={code_key: ind_code, "is_new": "Y"},
         fields=API_FIELDS["index_member_all"],
     )
-    seen = {}
-    for m in (r2["data"] if r2["ok"] else []):
-        seen[str(m.get("ts_code"))] = m
-    members = sorted(seen.values(), key=lambda m: str(m.get("ts_code")))
+    active = client.query("stock_basic", params={"list_status": "L"}, fields=("ts_code", "name"))
+    listed = {r["ts_code"]: r for r in active.get("data") or [] if r.get("ts_code")}
+    if not active.get("ok") or not listed or len(active["data"]) >= 6000:
+        print("无法核实当前上市名单完整性，停止扩池")
+        return CommandOutcome(False)
+    seen = {m["ts_code"] for m in r2.get("data") or [] if m.get("ts_code")
+            and m.get(code_key) == ind_code and not m.get("out_date")}
+    if not r2.get("ok") or not seen:
+        print("未获取有效的行业成员")
+        return CommandOutcome(False)
+    members = [listed[k] for k in sorted(seen & listed.keys())]
+    print(f"  行业成员 {len(seen)} 家，未匹配当前上市名单 {len(seen - listed.keys())} 家")
 
     print("=" * 60)
     print(f"行业可比公司池: {code} ({ts_code})")
-    print("数据来源: Tushare index_member_all（申万分类）")
+    print("数据来源: Tushare index_member_all（申万分类）与 stock_basic（当前上市）")
     print("=" * 60)
     print(f"\n  申万归属: 一级「{l1}」/ 二级「{l2}」/ 三级「{l3}」")
     print(f"  候选池口径: {level.upper()}「{level_name}」 —— 共 {len(members)} 家\n")
@@ -3342,9 +3353,7 @@ def cmd_peers(code: str, level: str = "l3"):
             print(f"  {i:>2d}. {mcode:<12s} {str(m.get('name', '-'))}{mark}")
         print("\n  注：此为 industry-analysis 候选池；可对每家跑 quote/valuation/ratios 逐层去劣。")
 
-    verification = _safe_verification("peers", code, r1["data"])
-    _print_verification(verification)
-    return CommandOutcome(True)
+    return CommandOutcome(bool(members), data={"rows": members})
 
 
 def cmd_north_hold(code: str):
@@ -3836,7 +3845,7 @@ def build_parser():
     add("factors", cmd_factors, "量化因子 换手率/量比/PE分位（Tushare stk_factor_pro）", code, latest_date)
     add("stk-factor", cmd_stk_factor, "技术因子基础版（Tushare stk_factor）", code, trade_date)
     add("cyq-chips", cmd_cyq_chips, "每日筹码分布（Tushare cyq_perf）", code, trade_date)
-    add("pe-band", cmd_pe_band, "历史PE/PB分位（Tushare daily_basic）", code, years_5, json_output)
+    add("pe-band", cmd_pe_band, "历史PE/PB分位（Tushare daily_basic）", code, years_5, json_output, trade_date)
     add("valuation", cmd_valuation, "估值指标", code)
     add("run-level", cmd_run_level, "按取数级别串跑已就位命令（standalone 快查专用，不支持 core）",
         field('target', help='六位代码或公司名（公司名先 search 定码）'),
@@ -3914,7 +3923,8 @@ def build_parser():
     add("block-trade", cmd_block_trade, "大宗交易（Tushare block_trade）", code, trade_date)
     add("limit-price", cmd_limit_price, "涨跌停价格（Tushare stk_limit）", code, trade_date)
     add("limit-list", cmd_limit_list, "涨跌停清单（Tushare limit_list_d）", trade_date)
-    add("top-list", cmd_top_list, "龙虎榜（Tushare top_list）", trade_date)
+    add("top-list", cmd_top_list, "龙虎榜（Tushare top_list）", trade_date,
+        field("--code", help="从当日全部返回记录中按代码筛选，保留多种上榜事由"))
     add("ths-hot", cmd_ths_hot, "市场热度榜：同花顺热榜/东财人气榜（零依赖）+ Tushare 备用",
         field('--period', default='hour', choices=['hour', 'day'], help='热度周期 hour/day（默认 hour，仅零依赖路径使用）'),
         field('--date', default=None, help='交易日期 YYYYMMDD（仅 Tushare 回退使用）'),

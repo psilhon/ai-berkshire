@@ -71,16 +71,83 @@ class SourceTests(unittest.TestCase):
             self.assertIn("不计算占比", out)
             self.assertNotIn("%", out)
 
+    def test_dividend_stage_tax_and_dates(self):
+        row = dict(end_date="20231231", cash_div_tax="1.25", cash_div="1",
+                   ex_date="20240412", pay_date="20240415", div_proc="实施")
+        rows = [row, row, dict(row, end_date="20241231", div_proc="预案"),
+                dict(row, end_date="20221231", cash_div_tax=None)]
+        with patch.object(market, "_safe_verification"), patch.object(market, "_print_verification"):
+            out, query = self.capture(market.cmd_dividend_history, rows, "000001")
+        self.assertIn("ex_date", query.call_args.kwargs["fields"])
+        self.assertIn("实施  1.25", out)
+        self.assertIn("20240412  20240415", out)
+        self.assertIn("实施  缺失", out)
+        self.assertIn("已除权）：1", out)
+
+    @patch.object(market, "_get_tushare_client")
+    def test_peers_listed_only(self, get_client):
+        live = dict(ts_code="000001.SZ", l1_code="A", name="在市")
+        old = dict(ts_code="000002.SZ", l1_code="A", name="已退市")
+        client = get_client.return_value
+        for listed in ([live], []):
+            client.query.side_effect = [dict(ok=True, data=rows) for rows in
+                                        [[live], [old, live, live], listed]]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                result = market.cmd_peers("000001", "l1")
+            self.assertEqual(bool(result), bool(listed))
+            self.assertNotIn("已退市", out.getvalue())
+
+    @patch.object(market, "_find_sw_index", return_value="SW")
+    @patch.object(market, "_get_tushare_client")
+    def test_comparison_omits_mismatched_day(self, get_client, index):
+        base = dict(ts_code="000001.SZ", name="样本", industry="测试")
+        for day in ("20260112", "20260113"):
+            stock = dict(base, trade_date=day, pe=15, pe_ttm=13, pb=2)
+            sector = dict(ts_code="SW", trade_date="20260113", pe=16, pb=2)
+            get_client.return_value.query.side_effect = [dict(ok=True, data=[row])
+                                                        for row in (base, sector, stock)]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                market.cmd_industry_pe("000001", json_output=True)
+            data = json.loads(out.getvalue())["stock_vs_industry"]
+            self.assertEqual(bool(data), day == "20260113")
+            if data:
+                self.assertEqual(data["pe_ttm"], 13)
+                self.assertNotIn("stock_vs_ind_pe", data)
+
     def test_term_dates(self):
         row = dict(name="甲", ann_date="20200101", begin_date="20200101", end_date="20990101")
         out, _ = self.capture(market.cmd_managers, [row, row, dict(row, name="乙", end_date="20200102"),
                               dict(row, name="丙", begin_date="20980101")], "000001")
         self.assertIn("筛得 1 人", out)
 
+    def test_top_list_filter_runs_before_display_limit_and_scales_yuan(self):
+        rows = [dict(ts_code="600000.SH", net_amount=None)] * 21
+        rows += [dict(ts_code="000001.SZ", net_amount="-1234567.89", reason="异常波动")]
+        table, _ = self.capture(market.cmd_top_list, rows, "20261222", "000001")
+        self.assertIn("-123.4568万元", table)
+        self.assertIn("异常波动", table)
+        self.assertNotIn("600000.SH", table)
+        empty, _ = self.capture(market.cmd_top_list, rows, "20261222", "000002")
+        self.assertIn("匹配 0 条", empty)
+        default, _ = self.capture(market.cmd_top_list, rows, "20261222")
+        self.assertIn("净买=缺失", default)
+        self.assertIn("仅显示前 20 条", default)
+
+    def test_audit_preserves_link_text_without_counting_url(self):
+        body = ("|项目|金额|文件|\n|---|---|---|\n"
+                "|营业成本|[22万元](https://a.com/99.pdf)|[公告](https://www1.hkexnews.hk/123)|\n"
+                "|销售费用|[原文](https://a.com/doc(88)) 44万元|<https://a.com/77>|")
+        points, _ = report_audit.extract_data_points(body)
+        self.assertEqual([p["reported_value"] for p in points], [22, 44])
+
     def test_audit_excludes_date_but_not_amount(self):
         points, _ = report_audit.extract_data_points("数据截止日：2025-02-01\n营收：2025亿元")
         self.assertEqual(len(points), 1)
         self.assertIn("营收", points[0]["label"])
+        points, stats = report_audit.extract_data_points(
+            "|指标|日期|金额|\n|---|---|---|\n|收入|2026-12-22|2026-12-22 约32亿元|")
+        self.assertEqual([p["reported_value"] for p in points], [32])
+        self.assertEqual(stats["filtered_year"], 1)
 
 
 class DecisionTests(unittest.TestCase):
@@ -126,3 +193,41 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "登记日"):
                 research_review.review_items(plan, {}, {}, cutoff)
             plan["registered_on"] = "2025-01-31"
+
+
+class ValuationScreenTests(unittest.TestCase):
+    def spec(self, growth):
+        return dict(pe="24", industry_pe="16", growth_pct=growth, growth_year=2025)
+
+    def test_strict_peg(self):
+        for growth, status in [(16, "FAIL"), ("16.01", "PASS"), (-2, "FAIL"),
+                               (0, "FAIL"), (None, "UNKNOWN")]:
+            self.assertEqual(screen.funnel_valuation(self.spec(growth), 2025)["status"], status)
+
+    def test_missing_or_negative_pe(self):
+        for field in ("pe", "industry_pe"):
+            for value in (0, -1, None):
+                spec = {**self.spec(20), field: value}
+                self.assertEqual(screen.funnel_valuation(spec, 2025)["status"], "UNKNOWN")
+
+    def test_year_and_finiteness(self):
+        with self.assertRaises(ValueError):
+            screen.funnel_valuation(self.spec(15), 2024)
+        with self.assertRaises(ValueError):
+            screen.funnel_valuation(self.spec("Infinity"), 2025)
+
+    def test_turnaround_cannot_relax_valuation(self):
+        for prior, status in [(None, "UNKNOWN"), (-100, "FAIL"), (0, "FAIL"), (10, "PASS")]:
+            spec = dict(self.spec(110), prior_profit=prior)
+            result = screen.funnel_valuation(spec, 2025)
+            self.assertEqual(result["status"], status)
+            self.assertEqual(result["peg"] is not None, prior == 10)
+
+    def test_combined_funnel(self):
+        company = dict(code="EX", type="operating", years=[], funnel_roe=[10, 11, 12],
+                       funnel_valuation=self.spec(16), funnel=["UNKNOWN"] * 2 + ["PASS"] * 3)
+        payload = dict(as_of="2026-12-01", end_year=2025, companies=[company])
+        self.assertEqual(screen.evaluate(payload)[0]["funnel"], "复核未过项")
+        company["funnel"][0] = "NEAR"
+        with self.assertRaises(ValueError):
+            screen.evaluate(payload)

@@ -95,6 +95,26 @@ class ReworkTests(unittest.TestCase):
         self.assertEqual(last["type"], "rework_initiated")
         self.assertEqual(last["reason"], "报告缺章节")
 
+    def test_rework_invalidates_approval_and_records_previous_summary(self):
+        path = self.run_root / "evidence/00-analysis-manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["run"]["status"] = "APPROVED"
+        old = {"path": "report.md", "sha256": "a" * 64}
+        manifest["delivery"]["summary"] = old
+        path.write_text(json.dumps(manifest))
+        proc = self._rework(self.lease["work_unit_id"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        updated = json.loads(path.read_text())
+        self.assertEqual(updated["run"]["status"], "RUNNING")
+        self.assertIsNone(updated["delivery"]["summary"])
+        entry = next(x for x in updated["skills"] if x["skill_id"] == self.lease["skill_id"])
+        self.assertEqual(entry["status"], "PENDING")
+        self.assertEqual(entry["attempts"], [self.lease["attempt_id"]])
+        event = json.loads((self.run_root / "evidence/events.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(event["previous_summary"], old)
+        self.assertNotEqual(self._rework(self.lease["work_unit_id"]).returncode, 0)
+        self.assertEqual(json.loads(path.read_text()), updated)
+
     def test_rework_rejects_pending_unit(self):
         # 第二个单元从未派发 → 拒绝
         st = self.state()

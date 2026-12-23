@@ -38,3 +38,11 @@ python3 tools/market_replay.py ROOT YYYY-MM-DD 读取以下本地数据，截止
 - ROOT/marginYYYY.json 按年度保存 margin 数组，字段 trade_date、exchange_id、rzye。只计三所齐全日。ROOT 下 WALCL、WDTGAL、RRPONTSYD、SOFR、DFEDTARU 各一份两列 FRED CSV，日期升序，空值跳过。
 - 2023 年首个交易日起每五个交易日观察一次，事件为随后五个收盘中任一点比观察收盘低至少 2%。估值滚动五年，融资推迟一交易日，美元指标至少滞后四个日历日，缺日不前填。跳过跨训练/检验分界的窗口。2023–24 训练，在至少十次触发的候选中选事件比例最高者，同分保留网格中靠前者。2025 年起只评估原阈值与训练候选。同步披露样本基准率、触发次数、命中与召回。不可根据检验期重新挑参数。
 - 这是四个单项条件的事件研究，无交易收益模拟。历史数据可能被修订，滞后近似不能替代原始发布快照。没有覆盖完整组合、市场宽度及宏观低频票。只有训练期样本够且留出期改善稳定才考虑另行调整。未通过时保留描述性提示，禁止宣称择时有效。
+
+正文抽检可使用 `python3 tools/market_review.py SNAPSHOT --stocks STOCKS --table`。底表取通过基本校验的输入，保留六位小数，仅用于展示与查找。数值复算使用原精度，审计状态、缺失和来源须回到 JSON 查询。不能用该表作第二来源。
+
+## 国债期限核查
+
+使用东方财富 RPTA_WEB_TREASURYYIELD 时，十年期用 `EMM00166466`，三十年期为 `EMM00166469`。在 bond10 和 bond_month 的每项来源中注明 field。引用含多列的链接时必须指定实际字段。核对 [中债收益率曲线](https://yield.chinabond.com.cn/cbweb-cbrc-web/cbrc/showCbrc) 同一观察日、同一期限及前月基期。转载相同曲线不能充作独立来源。
+
+执行 `python3 tools/market_review.py SNAPSHOT --stocks STOCKS --eastmoney-curve RATES_JSON`，原始表须包含两个观察窗口。程序按上月同日或月末，取不晚于该日且相隔不超过七天的最近一行。须另查交易日历以防数据缺行。计算采用未舍入百分点相减再乘以一百。与快照不符时停止。输出 treasury_check 保留基期与当期日期、原始利率及月变化。更正期限后重新计算资金方向、盈利收益率利差和股息率差，同步更新正文和抽检。

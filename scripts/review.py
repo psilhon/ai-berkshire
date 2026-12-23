@@ -69,10 +69,12 @@ def read_batches(folder, command, cutoff, *, batch=None, findings=None):
     return result
 
 
-def track(base, company, cutoff, changes=None):
+def track(base, company, cutoff, changes=None, run_root=None):
     """从最近已交付版本提取可核查的基线，仅保存用户给出的变化。"""
     candidates = []
-    for mf in (base / "Company").glob(f"*/*/{MANIFEST_REL}"):
+    manifests = ([run_root.absolute() / MANIFEST_REL] if run_root is not None
+                 else (base / "Company").glob(f"*/*/{MANIFEST_REL}"))
+    for mf in manifests:
         root = mf.parent.parent
         if not build_home.inside(base, mf):
             continue
@@ -109,9 +111,16 @@ def track(base, company, cutoff, changes=None):
     for entry in patch["items"]:
         if not isinstance(entry, dict) or ("fact_id" in entry) == ("excerpt" in entry):
             raise ValueError("变化项须且只能引用一个事实或原文")
-        if entry.get("published_on") and rr.day(entry["published_on"]) > rr.day(patch["as_of"]):
+        published = entry.get("published_on")
+        if not published or rr.day(published).isoformat() != published:
+            raise ValueError("变化项须提供来源发布日期 published_on（YYYY-MM-DD）")
+        if rr.day(published) > rr.day(patch["as_of"]):
             raise ValueError("来源发布日晚于变化截止日")
-        key = (entry.get("fact_id"), entry.get("excerpt"), entry.get("period"))
+        if not all(isinstance(entry.get(k), str) and entry[k].strip() for k in ("source", "impact")):
+            raise ValueError("变化项须列出来源与判断影响")
+        if not all(isinstance(entry.get(k, ""), str) for k in ("fact_id", "excerpt", "period")):
+            raise ValueError("事实编号、原文和期间必须是文本")
+        key = (entry.get("fact_id"), entry.get("excerpt"), entry.get("period", "").strip())
         if key in seen:
             raise ValueError("变化项重复，先合并同一事实同一期间的证据")
         seen.add(key)
@@ -119,27 +128,29 @@ def track(base, company, cutoff, changes=None):
             excerpt = entry["excerpt"]
             if not isinstance(excerpt, str) or not excerpt.strip() or excerpt not in Path(baseline["summary"]).read_text():
                 raise ValueError("旧判断须逐字来自原始总结")
-            if not all(isinstance(entry.get(k), str) and entry[k].strip() for k in ("source", "value", "impact")):
-                raise ValueError("判断变更须列出新判断、来源与影响")
-            lines += ["## 判断变化", f"原判断：{excerpt}", f'新判断：{entry["value"]} · {entry["source"]}',
+            if not isinstance(entry.get("value"), str) or not entry["value"].strip():
+                raise ValueError("判断变更须列出新判断")
+            lines += ["## 判断变化", f"原判断：{excerpt}", f'新判断：{entry["value"]} · {entry["source"]} · {published}',
                       f'判断影响：{entry["impact"]}']
             continue
         fact = facts[entry["fact_id"]]
-        if isinstance(entry.get("value"), bool) or not str(entry.get("value", "")).strip():
+        if not isinstance(entry.get("value"), (str, int)) or isinstance(entry.get("value"), bool):
             raise ValueError("数值变更不能使用空值或布尔值")
-        if any(not str(entry.get(k) or "").strip() for k in ("period", "source", "impact")) or entry.get("value") is None:
-            raise ValueError("变化项须列出期间、新值、来源与判断影响")
+        rr.number(entry["value"])
+        if not entry.get("period", "").strip():
+            raise ValueError("数值变更须列出期间")
         for k in ("scope", "unit", "currency"):
             if not fact.get(k) or fact.get(k) != entry.get(k):
                 raise ValueError(f"新旧记录缺少或不匹配的口径 {k}")
         lines += [f'## {fact["field"]} · {entry["fact_id"]}',
                   f'范围：{fact["scope"]} · {fact["currency"]} · {fact["unit"]}',
                   f'原值（{fact["period"]}）：{fact["value"]} · {", ".join(fact["source_ids"])}',
-                  f'新值（{entry["period"]}）：{entry["value"]} · {entry["source"]}',
+                  f'新值（{entry["period"]}）：{entry["value"]} · {entry["source"]} · {published}',
                   f'判断影响：{entry["impact"]}']
     lines += ["本页为增量研究记录，实际观察需单独核验和登记。仅供学习研究。"]
     name = f'changes-{patch["as_of"]}.md'
-    output = _snapshot(base / "reports" / root.parent.name, name, "\n\n".join(lines) + "\n")
+    folder = root.parent.name if root.parent.parent == base / "Company" else "changes"
+    output = _snapshot(base / "reports" / folder, name, "\n\n".join(lines) + "\n")
     return dict(baseline, output=str(output))
 
 
@@ -154,6 +165,7 @@ def main(argv=None):
         if name == "track":
             cmd.add_argument("--company", required=True)
             cmd.add_argument("--changes", type=Path)
+            cmd.add_argument("--run-root", type=Path, help="明确选择 --local 内已交付的运行目录")
         else:
             cmd.add_argument("--batch", help="按 reviews 下的相对目录选批次，主清单为 .")
         if name == "dashboard":
@@ -175,7 +187,7 @@ def main(argv=None):
                   if build_home.inside(base, p)] if args.command in ("status", "register") else []
         refresh = False
         if args.command == "track":
-            result = track(base, args.company, args.as_of, args.changes)
+            result = track(base, args.company, args.as_of, args.changes, args.run_root)
             refresh = bool(args.changes)
         elif args.command == "register" and not args.source:
             if args.confirm:

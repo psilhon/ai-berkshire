@@ -11,8 +11,8 @@ from .tushare import TushareClient
 FIELD_STATUSES = {"MATCH", "CONFLICT", "INSUFFICIENT"}
 
 MARKET_PRECEDENCE_FIELDS = {
-    "quote": {"close", "market_cap", "float_cap", "pb", "turnover_rate"},
-    "valuation": {"close", "market_cap", "float_cap", "pb", "turnover_rate"},
+    "quote": {"close", "market_cap", "float_cap"},
+    "valuation": {"close", "market_cap", "float_cap"},
     "equity-history": {"total_shares"},
 }
 
@@ -116,7 +116,7 @@ API_FIELDS = {
     "dividend": (
         "ts_code", "end_date", "ann_date", "div_proc",
         "stk_div", "cash_div", "cash_div_tax",
-        "record_date", "ex_div_date", "base_share",
+        "record_date", "ex_date", "pay_date", "imp_ann_date",
     ),
     "stk_rewards": (
         "ts_code", "ann_date", "end_date", "name",
@@ -383,6 +383,8 @@ def finalize_verification(
         for row in endpoint_rows
         if not row.get("ok")
     ]
+    if any(row.get("error_type") == "single_source" for row in field_rows):
+        warnings.append("Tushare 单源，返回行数只反映接口响应，未独立核验内容")
     return {
         "provider": "tushare",
         "configured": True,
@@ -664,7 +666,7 @@ def _pe_band_fields(
     latest = max(daily_rows, key=lambda row: _digits(row.get("trade_date")))
     fields = []
     for name, primary_key, verify_key, unit in (
-        ("pe", "current_pe_qq", "pe", "multiple"),
+        ("pe_ttm", "current_pe_qq", "pe_ttm", "multiple"),
         ("pb", "current_pb_qq", "pb", "multiple"),
     ):
         fields.append(compare_decimal(
@@ -696,14 +698,14 @@ def _tushare_primary_fields(
         row_count = len(result.get("data") or []) if result.get("ok") else 0
         fields.append(_field(
             f"{api_name}:row_count",
-            "MATCH" if result.get("ok") else "INSUFFICIENT",
+            "INSUFFICIENT",
             row_count,
-            row_count,
+            None,
             primary_source=f"tushare.{api_name}",
-            verification_source=f"tushare.{api_name}",
+            verification_source="",
             period="current",
             unit="rows",
-            error_type=None if result.get("ok") else result.get("error_type"),
+            error_type="single_source" if result.get("ok") else result.get("error_type"),
         ))
     return fields
 

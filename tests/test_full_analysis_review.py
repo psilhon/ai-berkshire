@@ -477,6 +477,19 @@ class CliIntegrationTests(unittest.TestCase):
         manifest["facts"][0]["value"] = "200"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
+        # 旧裁决仍与旧简报一致，但不能等到 summarize 才发现证据已经变化。
+        review_dir = self.run_root / "evidence/review"
+        brief = json.loads((review_dir / "review-brief-investment-research.json").read_text())
+        result = _make_review_result(
+            "investment-research", "PASS",
+            brief_digest=brief["brief_digest"], report_digest=brief["report"]["sha256"],
+            evidence_digest=brief["evidence_sha256"])
+        submitted = review_dir / "submitted.json"
+        submitted.write_text(json.dumps(result), encoding="utf-8")
+        ingested = self.cli("review", "ingest", "--run-root", self.run_root, "--review", submitted)
+        self.assertNotEqual(ingested.returncode, 0)
+        self.assertFalse((review_dir / "review-result-investment-research.json").exists())
+
         second = self.cli("review", "prepare", "--run-root", self.run_root,
                           "--scope", "investment-research")
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
@@ -532,6 +545,8 @@ class CliIntegrationTests(unittest.TestCase):
         fp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         ingested = self.cli("review", "ingest", "--run-root", self.run_root, "--review", fp)
         self.assertEqual(ingested.returncode, 0, ingested.stdout + ingested.stderr)
+        self.assertEqual(self.cli("review", "ingest", "--run-root", self.run_root,
+                                  "--review", fp).returncode, 0)
         index = json.loads(
             (self.run_root / "evidence/review/review-index.json").read_text(encoding="utf-8"))
         fix_sources = index.get("fix_sources", {})

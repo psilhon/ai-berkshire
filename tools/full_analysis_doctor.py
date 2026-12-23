@@ -231,6 +231,7 @@ def diagnose(run_root: Path, registry_path: Path) -> dict:
         "thin_units": thin_units,
         "thin_share_analytic": round(thin_share, 3),
         "submit_total": submit_total,
+        "submit_attempts": sum(1 for sid, aid in submit_pairs if sid and aid),
         "submit_units": len([s for s in submit_skill_any if s]),
         "submit_coverage": round(coverage, 3),
         "tail_gap": tail_gap,
@@ -247,7 +248,8 @@ def render(report: dict) -> str:
     mark = "✅ PASS" if v == "PASS" else "⚠️  WARN"
     lines.append(f"[doctor] {mark}  总量 {report['total_kb']}KB  单元 {report['unit_count']}"
                  f"（适用 {report['applicable_count']} / N/A {len(report['na_units'])}）  "
-                 f"submit {report['submit_total']}（覆盖率 {report['submit_coverage']:.0%}，"
+                 f"提交事件 {report['submit_total']}，可识别提交批次 {report['submit_attempts']}"
+                 f"（覆盖率 {report['submit_coverage']:.0%}，"
                  f"尾部缺口 {report['tail_gap']}）")
     if report["events_status"] != "ok":
         lines.append(f"[doctor] ⚠️  事件日志状态: {report['events_status']}")

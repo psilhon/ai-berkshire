@@ -75,6 +75,17 @@ class EvidenceTests(unittest.TestCase):
         self.data["cutoff"] = "2024-03-03"
         self.assertEqual(review(self.data)["verification"]["pe"], "缺失或过期")
 
+    def test_audit_table_includes_only_accepted_values(self):
+        import market_review
+        import report_audit
+        self.data["facts"]["bond10"] = dict(self.row, unit="%", sources=[
+            dict(origin="a", ref="a", value=1), dict(origin="b", ref="b", value=2)])
+        table = market_review.audit_table(self.data, review(self.data))
+        self.assertNotIn("bond10", table)
+        self.assertIn("单源", table)
+        points, _ = report_audit.extract_data_points(table)
+        self.assertEqual([p["reported_value"] for p in points], [10])
+
     def test_value(self):
         self.data["facts"]["bond10"] = dict(self.row, unit="%", sources=[dict(origin="ChinaBond", ref="b", value=2)])
         self.assertEqual(review(self.data)["yield_gap_pp"], 8)
@@ -82,6 +93,35 @@ class EvidenceTests(unittest.TestCase):
                 for i, v in enumerate([None, -1, 10, 15, 20, 30])]
         dist = distribution(rows, date(2024, 1, 3))
         self.assertEqual((dist["positive"], dist["under15"], dist["median"]), (4, 25, 17.5))
+
+    def test_ten_year_curve_checks_level_and_monthly_change(self):
+        curve = {"result": {"data": [
+            dict(SOLAR_DATE="2024-01-02 00:00:00", EMM00166466="2.00", EMM00166469="2.50"),
+            dict(SOLAR_DATE="2023-12-04", EMM00166466="2.10"),
+            dict(SOLAR_DATE="2023-12-01", EMM00166466="2.05", EMM00166469="2.52")]}}
+        for key, unit, value in (("bond10", "%", 2), ("bond_month", "bp", -5)):
+            self.data["facts"][key] = dict(self.row, unit=unit, observed="2024-01-02",
+                sources=[dict(origin="东方财富", ref="EMM00166466", value=value)])
+        result = review(self.data, curve=curve)
+        self.assertEqual(result["yield_gap_pp"], 8)
+        self.assertEqual(result["treasury_check"]["base"], "2023-12-01")
+        for key, wrong in (("bond10", "2.50"), ("bond_month", "-2")):
+            item = self.data["facts"][key]["sources"][0]
+            prior, item["value"] = item["value"], wrong
+            with self.assertRaises(ValueError):
+                review(self.data, curve=curve)
+            item["value"] = prior
+        rows = curve["result"]["data"]
+        for bad in (rows[:2], rows + [rows[0]], [dict(rows[0], EMM00166466=None), rows[-1]]):
+            with self.assertRaises(ValueError):
+                review(self.data, curve={"result": {"data": bad}})
+
+    def test_reject_thirty_year_column_without_raw_curve(self):
+        for key, unit in (("bond10", "%"), ("bond_month", "bp")):
+            self.data["facts"] = {key: dict(self.row, unit=unit,
+                sources=[dict(origin="东方财富", ref="RPTA_WEB_TREASURYYIELD EMM00166469", value=2)])}
+            with self.assertRaisesRegex(ValueError, "10 年"):
+                review(self.data)
 
     def test_formula_and_comparable_cycles(self):
         self.row["formula"] = "=10+1"

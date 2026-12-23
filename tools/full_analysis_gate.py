@@ -346,6 +346,17 @@ def _manifest_or_empty(run_root: Path) -> dict:
         return {"sources": [], "skills": []}
 
 
+def _plan_errors(root: Path, skill: dict, text: str) -> list[str]:
+    if skill.get("skill_id") != "thesis-tracker" or "```research-plan" not in text:
+        return []
+    import research_draft
+    try:
+        research_draft.parse_plan(text, load_manifest(root))
+    except (ValueError, KeyError, TypeError, AttributeError, GateError) as exc:
+        return [f"research-plan 附录无法生成草稿，联合规则须独立列示。{exc}"]
+    return []
+
+
 def _admit_artifact_checks(bundle: dict, run_root: Path, skill: dict, status: str) -> list:
     """准入判定的文件侧检查（check_artifacts=True 时启用）：artifact 文件存在-字节-sha
     一致性、报告字节下限、多角色备忘录、实质校验、NA 章节。仅读取，不写文件。返回拦截列表。"""
@@ -381,15 +392,25 @@ def _admit_artifact_checks(bundle: dict, run_root: Path, skill: dict, status: st
         if roles.get("mode") == "independent_then_integrator":
             attempt_dir = source.parent
             missing = []
+            role_texts = {}
             for role in roles.get("required_roles", []):
                 if role == "integrator":
                     continue
                 memo = attempt_dir / f"role-{role}.md"
                 if not memo.is_file() or memo.is_symlink() or memo.stat().st_size < 300:
                     missing.append(role)
+                    continue
+                body = b"".join(memo.read_bytes().split())
+                if not body:
+                    missing.append(role)
+                elif body in role_texts:
+                    errs.append(f"多角色独立备忘录内容重复：{role_texts[body]}、{role}")
+                else:
+                    role_texts[body] = role
             if missing:
                 errs.append(f"多角色 skill {skill['skill_id']} 缺角色独立备忘录: {missing}")
         errs += _substance_errors(skill, txt)
+        errs += _plan_errors(run_root, skill, txt)
     elif status == "NOT_APPLICABLE":
         missing_headings = [
             h for h in NA_REQUIRED_HEADINGS
@@ -801,6 +822,7 @@ def cmd_self_check(args: argparse.Namespace) -> int:
         return 2
     text = report.read_text(encoding="utf-8")
     errors = _substance_errors(skill, text)
+    errors += _plan_errors(Path(args.run_root), skill, text)
     actual_bytes = report.stat().st_size
     min_bytes = skill.get("artifact", {}).get("min_bytes", 0)
     if isinstance(min_bytes, int) and min_bytes > 0 and actual_bytes < min_bytes:
@@ -1157,6 +1179,8 @@ def cmd_register_summary(args: argparse.Namespace) -> int:
         "accepted": True,
         "registered_at": now_iso(),
     }
+    if manifest["run"]["status"] == "APPROVED":
+        manifest["run"]["status"] = "RUNNING"
     manifest.setdefault("delivery", {})["summary"] = record
     save_manifest(root, manifest)
     append_event(root, {

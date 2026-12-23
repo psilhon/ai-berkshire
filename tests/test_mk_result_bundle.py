@@ -358,6 +358,27 @@ class MkResultBundleCliTests(unittest.TestCase):
                     "publisher": "巨潮资讯网", "title": "2025 年年度报告"}]
         return facts, sources
 
+    def test_audit_mode_requires_traceable_skill_facts(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)
+            root = self._make_run_root(path)
+            self._write_manifest(root)
+            for status in ("PASS", "PASS_WITH_LIMITATIONS"):
+                proc = self._run(root, ["--for-audit", "--status", status])
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("--extra-evidence", proc.stderr)
+            facts, sources = self._real_facts_sources()
+            args = ["--for-audit", "--extra-evidence", str(path / "facts.json"),
+                    "--extra-sources", self._write(path, "sources.json", sources)]
+            for invalid in (dict(source_ids=["unknown"]), dict(skill_id="wrong"),
+                            dict(value=None), dict(fact_id="")):
+                self._write(path, "facts.json", [{**facts[0], **invalid}])
+                proc = self._run(root, args)
+                self.assertNotEqual(proc.returncode, 0)
+            self._write(path, "facts.json", facts)
+            proc = self._run(root, args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_empty_ledger_is_not_a_placeholder_floor(self):
         """lean 核心行为：不传 --extra-* 时账本为空且零占位，
         绝不再走「PLACEHOLDER 地板」退出码 3。"""

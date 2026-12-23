@@ -120,6 +120,15 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(any("零提交事件" in w for w in report["warnings"]), report["warnings"])
         self.assertGreaterEqual(report["thin_share_analytic"], 0.40)
 
+    def test_submission_and_ingestion_are_one_attempt(self):
+        sid = next(iter(self.floors))
+        _build_run(self.root, self.floors, attempt_submits=[(sid, "a"), (sid, "b")])
+        with (self.root / "evidence/events.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write("\n" + json.dumps(dict(type="result_ingested", skill_id=sid, attempt_id="a")))
+        report = doctor.diagnose(self.root, REGISTRY)
+        self.assertEqual(report["submit_total"], 3)
+        self.assertEqual(report["submit_attempts"], 2)
+
     def test_na_units_excluded_from_thin(self):
         # 7 个分析单元 N/A，其余 2x 余量 + 全覆盖提交事件 → 应 PASS（N/A 不算贴线）
         analytic = _analytic_ids(self.floors)

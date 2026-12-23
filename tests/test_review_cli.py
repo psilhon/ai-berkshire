@@ -114,17 +114,36 @@ class ReviewCliTests(unittest.TestCase):
                       source_ids=["a"], period="Q1",unit="件",scope="全店",currency="N/A")]))
         args = ["track", "--company", "EX"]
         self.assertEqual(self.cli(*args)["run_id"], "r1")
+        self.assertEqual(self.cli(*args, "--run-root", root.resolve())["run_id"], "r1")
+        self.cli(*args, "--run-root", self.base.parent, fail=True)
         patch = dict(company="EX",run_id="r1",as_of="2025-09-01",items=[
-            dict(fact_id="f",period="Q2",value="21",unit="件",scope="全店",currency="N/A",source="披露",impact="增加"),
-            dict(excerpt="价格出现波动",value="转稳",source="公告",impact="跟踪")])
+            dict(fact_id="f",period="Q2",value="21",unit="件",scope="全店",currency="N/A",
+                 source="披露",published_on="2025-08-20",impact="增加"),
+            dict(excerpt="价格出现波动",value="转稳",source="公告",published_on="2025-08-21",impact="跟踪")])
         args += ["--changes", self.put("update.json", patch)]
         page = Path(self.cli(*args)["output"])
         self.assertIn("原值（Q1）：20", page.read_text())
         self.assertIn("新值（Q2）：21", page.read_text())
+        self.assertIn("披露 · 2025-08-20", page.read_text())
+        self.assertIn("公告 · 2025-08-21", page.read_text())
         self.assertEqual(str(page), self.cli(*args)["output"])
+        custom = self.base / "reports/example"
+        custom.parent.mkdir(exist_ok=True)
+        root.rename(custom)
+        try:
+            updated = Path(self.cli(*args, "--run-root", custom.resolve())["output"])
+            self.assertEqual(updated.parent, self.base.resolve() / "reports/changes")
+            self.assertEqual(page.read_text(), updated.read_text())
+        finally:
+            custom.rename(root)
         original = patch["items"]
         for items in ([original[0]] * 2, [dict(original[0], published_on="2025-09-02")],
-                      [dict(original[0], value=False)], [dict(original[1], fact_id="f")]):
+                      [dict(original[1], published_on="")],
+                      [{k: v for k, v in original[0].items() if k != "published_on"}],
+                      [dict(original[0], source=[])],
+                      [original[0], dict(original[0], period=" Q2 ")],
+                      [dict(original[0], value=False)], [dict(original[0], value="NaN")],
+                      [dict(original[0], period=[])], [dict(original[1], fact_id="f")]):
             self.put("update.json", dict(patch, items=items))
             self.cli(*args, fail=True)
         patch["items"][1]["excerpt"] = "不存在"

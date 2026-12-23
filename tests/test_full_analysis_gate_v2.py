@@ -575,6 +575,18 @@ class GateV2Tests(unittest.TestCase):
                          hashlib.sha256(summary.read_bytes()).hexdigest())
         self.assertTrue((self.run_root / record["path"]).is_file())
 
+        manifest["run"]["status"] = "APPROVED"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        summary.write_text(body + "\n修订稿", encoding="utf-8")
+        revised = run_gate(
+            self.root, "register-summary", "--run-root", self.run_root,
+            "--registry", REGISTRY, "--summary", summary,
+        )
+        self.assertEqual(revised.returncode, 0, revised.stdout + revised.stderr)
+        updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(updated["run"]["status"], "RUNNING")
+        self.assertNotEqual(updated["delivery"]["summary"]["sha256"], record["sha256"])
+
     def test_finalize_rejects_terminal_run_without_registered_summary(self):
         self.init()
         manifest_path = self.run_root / "evidence/00-analysis-manifest.json"
@@ -807,6 +819,14 @@ class GateV2Tests(unittest.TestCase):
             skill_id, attempt_id, build_compliant_report(REGISTRY, skill_id))
         attempt_dir = bp.parent
         required_roles = ["duan", "buffett", "munger", "li"]
+        for role in required_roles:
+            (attempt_dir / f"role-{role}.md").write_text("重复冒充独立判断" * 40 + " ")
+        repeated = self._bundle(
+            skill_id=skill_id, attempt_id=attempt_id,
+            artifact_id="artifact.investment-team", rel=rel, size=size, digest=digest)
+        rejected = self._ingest(bp, repeated)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("内容重复", rejected.stdout + rejected.stderr)
         memo_digests = {}
         for role in required_roles:
             memo = attempt_dir / f"role-{role}.md"

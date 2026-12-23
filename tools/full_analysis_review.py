@@ -62,6 +62,8 @@ REVIEW_PROTOCOL = {
         "checks": [
             "核心结论中的每个定量/定性断言，是否能在归因事实或来源中找到对应支撑",
             "是否存在结论强度超过证据强度的过度推断（如证据为单源低置信，结论却用确定性措辞）",
+            "逐项区分方案、授信与实际提款，核实集中度、产能利用率的分母和红灯计数",
+            "检查行业池去重、未检原因、三年 ROE 及 PEG 年期，例外不得自动占据终选席位",
             "关键数字（营收/利润/增速/市占率）是否与归因事实一致",
         ],
     },
@@ -70,6 +72,9 @@ REVIEW_PROTOCOL = {
         "checks": [
             "不同来源对同一事实的数值是否存在未解释的分歧（如两源营收差异 >5%）",
             "报告是否承认并解释了数据矛盾，还是选择性忽略",
+            "在正文、摘要、限制与账本逐处核对同一指标的转述，区分原始角色意见和整合后的判定",
+            "核对同上游转录、连续趋势的反例、倍数的起点、折溢价的分母及共享查询的时间范围",
+            "按相同日期与窗口复算资金流符号，分清同比、较年初、单季、累计与滚动值",
             "双源事实是否真正交叉验证，还是仅形式挂双源",
         ],
     },
@@ -77,6 +82,7 @@ REVIEW_PROTOCOL = {
         "label": "反面证据",
         "checks": [
             "反面检验/分歧点章节是否引用了真实的对立证据，而非稻草人",
+            "逐份核对角色原稿与引用锚点，分开共享材料、独立观察值和不同现金口径",
             "看空/看多逻辑是否被同等力度对待，还是明显偏向一方",
             "是否存在已知的重大风险因素（监管/竞争/技术替代）被完全回避",
         ],
@@ -84,6 +90,7 @@ REVIEW_PROTOCOL = {
     "valuation_consistency": {
         "label": "估值一致性",
         "checks": [
+            "复算合并利息覆盖、滚动购建支出及现金流，核查退出价折现、零增长倍数和首年冲击持续期",
             "估值区间的输入假设（增速/利润率/折现率）是否与报告其他部分的事实一致",
             "乐观/中性/悲观情景是否覆盖合理范围，而非全部偏向乐观",
             "估值结论与核心结论的买入/持有/回避建议是否逻辑自洽",
@@ -501,6 +508,19 @@ def _validate_review_result(result: dict) -> list[str]:
     return errors
 
 
+def _matches_current(root, manifest, skill_id, expected):
+    """审计回放、返工都可能让已生成的简报过期。"""
+    if skill_id == "delivery-summary":
+        record = (manifest.get("delivery") or {}).get("summary") or {}
+    else:
+        item = next((s for s in manifest.get("skills", []) if s.get("skill_id") == skill_id), {})
+        record = (item.get("artifact_records") or [{}])[0]
+    path = root / record.get("path", "")
+    return (path.is_file()
+            and hashlib.sha256(path.read_bytes()).hexdigest() == expected.get("report_digest")
+            and _digest(_evidence_for_skill(manifest, skill_id)) == expected.get("evidence_digest"))
+
+
 def cmd_ingest(args: argparse.Namespace) -> int:
     """接收并校验一份评审结果，落盘到 evidence/review/。"""
     review_path = Path(args.review)
@@ -531,13 +551,23 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     if mismatched:
         print(f"❌ 评审结果与当前简报不匹配: {mismatched}", file=sys.stderr)
         return 1
+    try:
+        manifest = load_manifest(root)
+        if (manifest["run"]["run_id"] != expected["run_id"]
+                or not _matches_current(root, manifest, skill_id, expected)):
+            print("❌ 报告或证据已变化，请重新 prepare 并复审", file=sys.stderr)
+            return 1
+    except (OSError, json.JSONDecodeError, KeyError) as exc:
+        print(f"❌ 无法核对当前报告与证据: {exc}", file=sys.stderr)
+        return 1
     out_path = root / "evidence/review" / f"review-result-{skill_id}.json"
     run_store.atomic_write_json(out_path, result)
     # E13: 聚合 fix_source 到 review-index（供 fix-list 导出季度源头修复清单）
     index_path = root / REVIEW_INDEX_REL
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
-        per_skill = index.setdefault("fix_sources", {}).setdefault(skill_id, [])
+        per_skill = []
+        index.setdefault("fix_sources", {})[skill_id] = per_skill
         for finding in result.get("findings", []):
             fs = finding.get("fix_source")
             if fs:
@@ -609,17 +639,9 @@ def aggregate(run_root: Path) -> tuple[dict, int]:
             invalid_results.append({"skill_id": sid, "reason": "评审简报与 review-index 不一致"})
             stale_skills.add(sid)
             continue
-        if current_manifest is not None:
-            report_path = root / (brief.get("report") or {}).get("path", "")
-            current_report_digest = (
-                hashlib.sha256(report_path.read_bytes()).hexdigest()
-                if report_path.is_file() else None
-            )
-            current_evidence_digest = _digest(_evidence_for_skill(current_manifest, sid))
-            if (current_report_digest != expected.get("report_digest")
-                    or current_evidence_digest != expected.get("evidence_digest")):
-                invalid_results.append({"skill_id": sid, "reason": "报告或证据已在评审后变化"})
-                stale_skills.add(sid)
+        if current_manifest is not None and not _matches_current(root, current_manifest, sid, expected):
+            invalid_results.append({"skill_id": sid, "reason": "报告或证据已在评审后变化"})
+            stale_skills.add(sid)
     for fp in sorted(review_dir.glob("review-result-*.json")):
         try:
             result = json.loads(fp.read_text(encoding="utf-8"))
